@@ -448,14 +448,32 @@ async def test_another_users_report_is_never_run(
     assert script.calls == []
 
 
+async def wait_until_section_saved(ctx: dict, report: Report, title: str) -> None:
+    """Wait until a finished section task's result is saved as a pending checkpoint write.
+
+    Sections run in parallel, so B reaching its gate says nothing about A: on a slow machine A
+    can still be running, or finished but not yet saved, and a cut at that point loses it.
+    """
+    config: RunnableConfig = {"configurable": {"thread_id": report.thread_id}}
+    async with asyncio.timeout(10):
+        while True:
+            saved = await ctx["checkpointer"].aget_tuple(config)
+            writes = saved.pending_writes if saved else []
+            if any(ch == "sections" and title in (value or {}) for _, ch, value in writes):
+                return
+            await asyncio.sleep(0.01)
+
+
 async def cut_resume(ctx: dict, script: Script, report: Report) -> None:
-    """Approve the outline, and cancel the job (a worker shutdown) while B is being written."""
+    """Approve the outline, and cancel the job (a worker shutdown) while B is being written,
+    after A has finished and been saved."""
     assert await jobs.start_report(ctx, *ids(report)) == "awaiting_outline"
     script.gated.add("B")
     job = asyncio.create_task(
         jobs.resume_report(ctx, *ids(report), "k1", "outline", {"sections": ["A", "B"]})
     )
     await asyncio.wait_for(script.gate_reached.wait(), 10)
+    await wait_until_section_saved(ctx, report, "A")
     job.cancel()
     with pytest.raises(asyncio.CancelledError):
         await job
