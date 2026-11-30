@@ -86,9 +86,12 @@ Full enforcement lives in `.claude/rules/`:
 - Prefer editing existing files to creating new ones.
 - Never commit, push, or open a PR until the user explicitly approves (a plain push only, per
   approval). Never force-push; after a rebase, hand the user the exact command to run.
-- Every task gets its own branch off `dev`, named `<type>/<short-description>` (kebab-case) by what
-  the change is: `feat/`, `bugfix/`, `hotfix/`, `docs/`, `refactor/`. PRs target `dev`; the PR title
-  ends with the ticket id (`RP-n`).
+- **Always start work on a fresh branch off `origin/main`**: run `git fetch origin`, then
+  `git switch -c <branch> --no-track origin/main`, and only then start working. Never work on, or
+  push to, `main` directly; every change reaches `main` through a PR.
+- Name the branch `<type>/<short-description>` (kebab-case) by what the change is: `feat/`,
+  `bugfix/`, `hotfix/`, `docs/`, `refactor/`. PRs target `main`; the PR title ends with the ticket
+  id (`RP-n`).
 - Verify LangGraph `interrupt` / `Command` / `Send` / `AsyncPostgresSaver` APIs against current docs
   before coding against them.
 - Model names, quotas and feature switches (`PIPELINE_VERSION`, `VERIFY_ENABLED`) live in `.env`,
