@@ -24,6 +24,7 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.1.9",
     "uvicorn[standard]>=0.55.0",
     "tavily-python>=0.8.5",
+    "trafilatura>=2.0",
 ]
 
 [dependency-groups]
