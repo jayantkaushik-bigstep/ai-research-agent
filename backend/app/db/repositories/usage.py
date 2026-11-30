@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Report, Usage
 
-DailyCounter = Literal["reports", "chat_msgs"]
+DailyCounter = Literal["reports", "chat_msgs", "analyses"]
 
 
 async def increment_daily_capped(

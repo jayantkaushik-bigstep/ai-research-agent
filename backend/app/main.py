@@ -36,7 +36,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.agents.research.state import checkpoint_serde
-from app.api import routes_events, routes_reports
+from app.api import routes_analysis, routes_events, routes_reports
 from app.config import Settings, get_settings
 from app.db.session import open_checkpointer
 from app.events.bus import EventBus
@@ -200,6 +200,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(ReportNotFound, _not_found)
     app.include_router(routes_events.router)
     app.include_router(routes_reports.router)
+    app.include_router(routes_analysis.router)
 
     @app.get("/api/health", response_model=Health, tags=["system"])
     async def health() -> Health:

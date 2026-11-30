@@ -19,6 +19,7 @@ from typing import Any
 
 import redis.asyncio as aioredis
 from arq.connections import RedisSettings
+from arq.worker import func
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.agents.analysis.graph import build_analysis_graph
@@ -33,7 +34,14 @@ from app.worker import jobs
 logger = logging.getLogger(__name__)
 
 MAX_JOBS = 2
-FUNCTIONS = [jobs.start_report, jobs.resume_report, jobs.run_analysis, jobs.ingest_report]
+FUNCTIONS = [
+    jobs.start_report,
+    jobs.resume_report,
+    # No result kept: the API enqueues it under a fixed id per report (`analysis_job_id`), which
+    # must be free again once the job ends, so a re-run can be queued (RP-37).
+    func(jobs.run_analysis, keep_result=0),
+    jobs.ingest_report,
+]
 _REDIS_TIMEOUT_S = 1.0
 # arq's "job started" line: `<elapsed>s → <job_id>:<function>(<args>)<extra>`.
 _JOB_START_FORMAT = "%6.2fs → %s(%s)%s"

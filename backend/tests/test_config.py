@@ -32,6 +32,7 @@ def test_dev_defaults_load() -> None:
     assert (s.llm_provider, s.search_provider) == ("fake", "fake")
     assert (s.pipeline_version, s.verify_enabled) == ("v2", True)
     assert (s.reports_per_day, s.chat_msgs_per_day, s.feedback_per_report) == (3, 50, 10)
+    assert s.analyses_per_day == 10
     assert s.chat_min_score is None
     # dev gets a random per-process JWT secret instead of a hardcoded one
     assert s.jwt_secret is not None
@@ -139,6 +140,7 @@ def test_unknown_values_rejected(overrides: dict[str, object]) -> None:
     [
         {"reports_per_day": 0},
         {"chat_msgs_per_day": -1},
+        {"analyses_per_day": 0},
         {"chat_min_score": 1.5},
         {"groq_rpm": 0},
         {"gemini_tpm": -5},
