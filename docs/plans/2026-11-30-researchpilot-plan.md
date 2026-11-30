@@ -166,7 +166,7 @@ FastAPI "api" ─────────────► Postgres 16 + pgvector
 arq "worker" (max_jobs=2, job_timeout=900s)
    ├── research graph / analysis graph / ingest ──► Postgres (results + LangGraph checkpoints)
    ├── publish progress ──► run_events table + Redis PUBLISH run:{id}
-   ├──► LLM: Groq ──(429/5xx after 2 retries)──► Gemini fallback ──(fail)──► node error
+   ├──► LLM: Groq ──(429/5xx, 2 attempts)──► Gemini fallback ──(fail)──► node error
    ├──► Search: ddgs ──(error/empty)──► Tavily ──► Wikipedia
    ├──► Web pages via safe fetch (SSRF guard, 10s timeout, 2MB cap, cache) ──(fail)──► source skipped, never cited
    ├──► fastembed bge-small (in-process, CPU)
@@ -269,9 +269,13 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 
 **T5. LLM provider factory and rate limiter**
 - Create:
-  - `app/providers/llm.py`: `get_llm(tier: Literal["fast","strong"]) -> BaseChatModel` for groq | gemini | ollama | fake, with `.with_retry(stop_after_attempt=2)` and `.with_fallbacks([fallback])`
-  - `app/providers/ratelimit.py`: a Redis token bucket per provider (requests/min and tokens/min from config)
-- Tests: `tests/providers/test_llm.py`:
+  - `app/providers/llm.py`: `get_llm(tier: Literal["fast","strong"], *, schema=None) -> Runnable` for groq | gemini | ollama | fake. Each model gets structured output (if `schema`) and then `.with_retry(retry_if_exception_type=is_transient, stop_after_attempt=2)` (2 attempts = 1 retry), and the primary is wrapped in `.with_fallbacks([fallback])`. Provider SDK retries are off so attempts don't multiply. `is_transient` uses LangChain's `ModelError.is_retryable` first (Gemini), then HTTP status (Groq), then network errors and the wrapped cause.
+  - `app/providers/ratelimit.py`: `RedisRateLimiter` (a LangChain `BaseRateLimiter`) with request and token buckets per provider, updated atomically by Lua scripts on Redis time. Each call reserves `LLM_TOKEN_RESERVE` tokens before it starts and settles real usage afterwards (`TokenUsageRecorder`). One async Redis client per event loop. **If Redis is unreachable the limiter fails open** (logs a warning, lets the call through); provider 429s are still handled by retry and fallback.
+  - Settings added in RP-5: `FALLBACK_MODEL_FAST/STRONG` (model names differ per provider), `OLLAMA_BASE_URL`, `LLM_TIMEOUT_S`, `GROQ_RPM/TPM`, `GEMINI_RPM/TPM` (empty = no limit), `LLM_TOKEN_RESERVE`. Prod rejects a `fake` fallback.
+  - The `fake` provider returns fixed text and **can't produce structured output**: `get_llm(schema=...)` with `LLM_PROVIDER=fake` raises, and a fake fallback is skipped for schema calls. Nodes that need structured output (T10 onwards) supply their own test fakes.
+  - Vendor SDKs may be imported only in `app/providers/`; enforced by `tests/test_boundaries.py`, which scans every other `app/` module.
+  - (Updated during RP-5: the retry/fallback wrappers return a `Runnable`, not a `BaseChatModel`, and structured output must be applied to each model before the fallback wrapper.)
+- Tests: `tests/providers/test_llm.py`, `tests/providers/test_ratelimit.py` (real Redis via `make test-deps`), `tests/test_boundaries.py`:
   - provider selection
   - fallback fires on a mocked 429
   - limiter blocks over budget

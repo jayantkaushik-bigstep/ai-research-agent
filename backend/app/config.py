@@ -50,8 +50,22 @@ class Settings(BaseSettings):
     llm_fallback_provider: LLMProvider | None = None
     model_fast: str | None = None
     model_strong: str | None = None
+    # Model names differ per provider, so the fallback provider has its own pair.
+    fallback_model_fast: str | None = None
+    fallback_model_strong: str | None = None
     groq_api_key: SecretStr | None = None
     google_api_key: SecretStr | None = None
+    ollama_base_url: str | None = None
+    llm_timeout_s: float = Field(default=60.0, gt=0)
+    # Shared rate limits per provider (Redis token buckets). Unset = no limit. Set these from
+    # the provider's current published limits; they change often.
+    groq_rpm: int | None = Field(default=None, gt=0)
+    groq_tpm: int | None = Field(default=None, gt=0)
+    gemini_rpm: int | None = Field(default=None, gt=0)
+    gemini_tpm: int | None = Field(default=None, gt=0)
+    # Tokens each call reserves up front when a TPM limit is set; settled against real usage
+    # after the call, so parallel calls can't all start on the same budget.
+    llm_token_reserve: int = Field(default=1000, ge=0)
 
     # Search
     search_provider: SearchProvider = "fake"
@@ -91,6 +105,13 @@ class Settings(BaseSettings):
             )
         if self.llm_fallback_provider == self.llm_provider:
             errors.append("LLM_FALLBACK_PROVIDER must differ from LLM_PROVIDER")
+        elif self.llm_fallback_provider not in (None, "fake") and not (
+            self.fallback_model_fast and self.fallback_model_strong
+        ):
+            errors.append(
+                f"LLM_FALLBACK_PROVIDER={self.llm_fallback_provider} needs FALLBACK_MODEL_FAST "
+                "and FALLBACK_MODEL_STRONG in .env"
+            )
 
         errors += self._missing_key(
             self.search_provider, _SEARCH_KEY_FIELD.get(self.search_provider), "search"
@@ -109,9 +130,16 @@ class Settings(BaseSettings):
             errors.append(
                 f"JWT_SECRET must be a random value of at least {_MIN_JWT_SECRET_LENGTH} characters"
             )
-        if self.llm_provider == "fake" or self.search_provider == "fake":
+        if "fake" in (self.llm_provider, self.llm_fallback_provider, self.search_provider):
             errors.append("fake LLM/search providers are not allowed when ENV=prod")
         return errors
+
+    def rate_limits(self, provider: str) -> tuple[int | None, int | None]:
+        """(requests per minute, tokens per minute) for an LLM provider; None means no limit."""
+        return {
+            "groq": (self.groq_rpm, self.groq_tpm),
+            "gemini": (self.gemini_rpm, self.gemini_tpm),
+        }.get(provider, (None, None))
 
     def _missing_key(self, provider: str, key_field: str | None, kind: str) -> list[str]:
         if key_field is None or getattr(self, key_field) is not None:

@@ -9,13 +9,6 @@ PROD_SECRET = "test-jwt-secret-" + "x" * 40  # synthetic, long enough for prod
 GROQ_KEY = "test-groq-key-xxxx"
 
 
-@pytest.fixture(autouse=True)
-def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Remove any real settings from the process environment for every test."""
-    for field in Settings.model_fields:
-        monkeypatch.delenv(field.upper(), raising=False)
-
-
 def make(**overrides: object) -> Settings:
     return Settings(_env_file=None, **overrides)
 
@@ -69,6 +62,18 @@ def test_empty_values_count_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:
     assert s.chat_min_score is None
 
 
+def test_fallback_to_fake_needs_no_model_names() -> None:
+    assert prod(env="dev", llm_fallback_provider="fake").llm_fallback_provider == "fake"
+
+
+def test_rate_limits_per_provider() -> None:
+    s = make(groq_rpm=30, groq_tpm=6000, gemini_rpm=10)
+    assert s.rate_limits("groq") == (30, 6000)
+    assert s.rate_limits("gemini") == (10, None)
+    assert s.rate_limits("ollama") == (None, None)
+    assert s.rate_limits("fake") == (None, None)
+
+
 def test_valid_prod_config_loads() -> None:
     s = prod()
     assert s.env == "prod"
@@ -84,6 +89,7 @@ def test_valid_prod_config_loads() -> None:
         ({"jwt_secret": "short-secret"}, "JWT_SECRET must be a random value"),
         ({"llm_provider": "fake"}, "fake LLM/search providers are not allowed"),
         ({"search_provider": "fake"}, "fake LLM/search providers are not allowed"),
+        ({"llm_fallback_provider": "fake"}, "fake LLM/search providers are not allowed"),
     ],
 )
 def test_prod_rejects_unsafe_config(overrides: dict[str, object], message: str) -> None:
@@ -100,6 +106,10 @@ def test_prod_rejects_unsafe_config(overrides: dict[str, object], message: str) 
         ({"model_strong": None}, "needs MODEL_FAST and MODEL_STRONG"),
         ({"search_provider": "tavily"}, "needs TAVILY_API_KEY"),
         ({"llm_fallback_provider": "groq"}, "must differ from LLM_PROVIDER"),
+        (
+            {"llm_fallback_provider": "gemini", "google_api_key": "test-google-key"},
+            "needs FALLBACK_MODEL_FAST and FALLBACK_MODEL_STRONG",
+        ),
     ],
 )
 def test_provider_requirements(overrides: dict[str, object], message: str) -> None:
@@ -125,7 +135,14 @@ def test_unknown_values_rejected(overrides: dict[str, object]) -> None:
 
 @pytest.mark.parametrize(
     "overrides",
-    [{"reports_per_day": 0}, {"chat_msgs_per_day": -1}, {"chat_min_score": 1.5}],
+    [
+        {"reports_per_day": 0},
+        {"chat_msgs_per_day": -1},
+        {"chat_min_score": 1.5},
+        {"groq_rpm": 0},
+        {"gemini_tpm": -5},
+        {"llm_timeout_s": 0},
+    ],
 )
 def test_out_of_range_numbers_rejected(overrides: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
