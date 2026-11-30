@@ -5,7 +5,7 @@
 #   (make dev-api, cd web && npm run dev):
 #     make up / make down
 # - Everything in containers (RP-53): the `app` profile adds the API (migrations, then uvicorn
-#   --reload) and the Vite dev server, both with the source bind-mounted for live reload:
+#   --reload), the arq worker (RP-20) and the Vite dev server, with the source bind-mounted:
 #     make stack / make logs / make stack-down
 #   App settings come from the repo-root .env (cp .env.example .env); only DATABASE_URL and
 #   REDIS_URL are overridden so the containers reach Postgres and Redis by service name.
@@ -95,9 +95,10 @@ services:
       start_interval: 2s
 
   worker:
-    # app.worker doesn't exist yet (it arrives with RP-20), so the worker sits in its own
-    # profile and `make stack` doesn't start it. Once RP-20 lands: add `app` to its profiles.
-    profiles: [worker]
+    # The arq worker (RP-20): runs the research and analysis graphs and ingest jobs the API
+    # enqueues. It doesn't reload on edits: `make stack` again (or restart the service) picks up
+    # code changes; a job cut short by the restart carries on from its checkpoint.
+    profiles: [app, worker]
     image: researchpilot-backend-dev
     build:
       context: ../backend

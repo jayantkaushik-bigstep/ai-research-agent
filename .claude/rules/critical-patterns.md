@@ -27,6 +27,13 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
   request the client locks and polls until `updated_at` or the status moves; preferably the API
   sets the busy status in the same transaction as its state guard, before enqueueing.
 
+- **Idempotency test that a state guard already passes** (near-miss, RP-20) — the "duplicate
+  resume is ignored" test repeated an outline answer after the run had moved on to feedback, so
+  the wrong-state check ignored it and the test stayed green with the idempotency-key check
+  removed → test a duplicate in a state where the guard alone would accept it (a second feedback
+  answer while the report is paused at feedback again), and check that the test fails with the
+  key check disabled.
+
 ## Watch-list
 
 Risks for this project that haven't bitten yet:
