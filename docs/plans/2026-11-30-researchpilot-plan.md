@@ -441,6 +441,7 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 - Create: `app/quota.py`.
 - Per-user daily caps (reports, chat messages, feedback rounds per report) plus a global daily LLM-call budget.
 - Atomic `INSERT … ON CONFLICT DO UPDATE … RETURNING` on `usage`.
+- (Updated during RP-18: the feedback cap is **per report**, as `FEEDBACK_PER_REPORT` says, so migration `0002` adds `reports.feedback_rounds` (check `>= 0`), incremented with an atomic conditional `UPDATE`; another user's report raises `ReportNotFound` (404). The global budget is `LLM_CALLS_PER_DAY` (empty = no limit), checked before enqueueing against the day's summed `usage.llm_calls`; `record_llm_calls()` is how the worker adds to it. `QuotaExceeded` becomes a 429 with `{error, request_id, reset_at}` and `Retry-After` in the app shell. SQL lives in `app/db/repositories/usage.py`. Migration `0002` also adds `ix_usage_day` for the budget sum. `usage.feedback` is no longer written (the cap is per report) and is kept only to avoid a column drop.)
 - Tests:
   - cap reached → 429 with `reset_at`
   - UTC day rollover
@@ -741,7 +742,7 @@ Migrations: **Alembic** (Python stack; `/bstack:migrate` targets Kysely, so it d
 | Table | Key columns | Notes |
 |---|---|---|
 | `users` | `id uuid pk`, `email citext unique`, `password_hash`, `is_active`, `created_at` | |
-| `reports` | `id uuid pk`, `user_id fk → users ON DELETE CASCADE`, `topic`, `status` (enum), `thread_id`, `pipeline_version`, `kb_ingested bool`, `error`, timestamps | index `(user_id, created_at desc)` |
+| `reports` | `id uuid pk`, `user_id fk → users ON DELETE CASCADE`, `topic`, `status` (enum), `thread_id`, `pipeline_version`, `kb_ingested bool`, `feedback_rounds int` (RP-18, migration 0002), `error`, timestamps | index `(user_id, created_at desc)` |
 | `sections` | `id`, `report_id fk CASCADE`, `position`, `title`, `subtopics jsonb`, `content`, `version`, `status` | unique `(report_id, position)` deferrable |
 | `section_versions` | `section_id fk CASCADE`, `version`, `content`, `change_request`, `created_at` | pk `(section_id, version)` |
 | `sources` | `id`, `report_id fk CASCADE`, `label` (`S1`…), `url`, `domain`, `title`, `extracted_text`, `fetched_ok`, `http_status`, `fetched_at` | unique `(report_id, label)`, unique `(report_id, url)` |

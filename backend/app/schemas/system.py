@@ -1,5 +1,6 @@
 """Schemas for the app shell: health, readiness and the error body (RP-22)."""
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel
@@ -22,3 +23,10 @@ class ErrorBody(BaseModel):
 
     error: str
     request_id: str | None
+
+
+class QuotaErrorBody(ErrorBody):
+    """429 body when a quota is used up (RP-18). `reset_at` is when the limit starts over, or
+    null when it never does (e.g. the feedback limit of one report)."""
+
+    reset_at: datetime | None
