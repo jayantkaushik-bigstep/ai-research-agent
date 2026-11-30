@@ -16,9 +16,9 @@ state update. Sections are saved in outline order.
   the next version, its source links and its claims. Sections no longer in the state are removed.
 - **One transaction.** Sources, sections, section versions, links and claims are written
   together; on any error nothing is written and the previous version stays intact.
-- **Re-ingest.** If the report is already in the knowledge base, the changed sections are passed
-  to `configurable["reingest_sections"](report_id, section_ids)` after the commit (the ingest job
-  from RP-39 plugs in there).
+- **Re-ingest.** If the report is already in the knowledge base, the changed sections are
+  re-ingested (`app.kb.ingest.ingest_report`, RP-39) in the same transaction, so the chunk swap
+  is atomic with the section writes. `configurable["embedder"]` overrides the embedder.
 
 The reference list (`references` / `render_references`) includes only sources cited by the
 current sections.
@@ -26,7 +26,7 @@ current sections.
 
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from langchain_core.runnables import RunnableConfig
@@ -37,11 +37,10 @@ from app.db.models import ClaimVerdict, SectionStatus
 from app.db.repositories import reports
 from app.db.repositories.reports import ClaimRow, CurrentSection, SectionRow, SourceRow
 from app.db.session import get_sessionmaker
+from app.kb.ingest import ingest_report
 from app.quota import ReportNotFound
 
 logger = logging.getLogger(__name__)
-
-ReingestSections = Callable[[uuid.UUID, list[uuid.UUID]], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -249,9 +248,14 @@ async def assemble_report(state: ResearchState, config: RunnableConfig | None = 
             positions=positions,
             removed=removed,
         )
-        kb_ingested = report.kb_ingested
+        changed_ids = [s.id for s in changed]
+        if report.kb_ingested and changed_ids:
+            # Same transaction: the chatbot never sees new sections with old chunks, and a
+            # failed re-ingest rolls the whole assembly back.
+            await ingest_report(
+                session, report_id, changed_ids, embedder=configurable.get("embedder")
+            )
 
-    changed_ids = [s.id for s in changed]
     logger.info(
         "assembled report_id=%s changed=%d removed=%d labels=%d",
         report_id,
@@ -259,10 +263,4 @@ async def assemble_report(state: ResearchState, config: RunnableConfig | None = 
         len(removed),
         len(assembly.labels),
     )
-    if kb_ingested and changed_ids:
-        reingest: ReingestSections | None = configurable.get("reingest_sections")
-        if reingest is None:
-            logger.warning("report_id=%s is ingested but no re-ingest hook is set", report_id)
-        else:
-            await reingest(report_id, changed_ids)
     return {}

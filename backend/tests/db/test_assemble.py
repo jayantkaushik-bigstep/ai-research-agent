@@ -4,7 +4,8 @@ Cases: a first assembly writes sections (version 1), section versions, labelled 
 and claims; a revision of one section gives only that section a new version, keeps every label
 and leaves the other section byte-identical; a failure during the write rolls everything back,
 leaving the previous version intact; another user's report is a ReportNotFound and nothing is
-written; an ingested report re-ingests only the changed sections.
+written; an ingested report re-ingests only the changed sections in the same transaction
+(a failed re-ingest rolls the assembly back).
 
 The node commits on its own sessions, so each test creates its own user and report and
 deletes them afterwards (the rest cascades).
@@ -14,7 +15,7 @@ import uuid
 from collections.abc import AsyncIterator
 
 import pytest
-from sqlalchemy import Engine, delete, insert, select, update
+from sqlalchemy import Engine, delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.agents.research.nodes import assemble
@@ -30,6 +31,7 @@ from app.agents.research.state import (
 )
 from app.db.models import (
     Claim,
+    KbChunk,
     PipelineVersion,
     Report,
     Section,
@@ -39,6 +41,8 @@ from app.db.models import (
     Source,
     User,
 )
+from app.kb.ingest import ingest_report
+from app.providers.embeddings import FakeEmbedder
 from app.quota import ReportNotFound
 
 A, B = uuid.uuid4().hex, uuid.uuid4().hex
@@ -238,21 +242,49 @@ async def test_another_users_report_is_not_found_and_untouched(sessions, owner) 
     assert snap["sections"] == {} and snap["labels"] == {}
 
 
-async def test_ingested_report_reingests_only_changed_sections(sessions, owner) -> None:
-    calls: list[tuple[uuid.UUID, list[uuid.UUID]]] = []
+async def chunks(sessions: async_sessionmaker, report_id: uuid.UUID) -> dict[str, list]:
+    """section id (hex) -> [(chunk id, content)] of the report's knowledge-base chunks."""
+    async with sessions() as s:
+        rows = await s.execute(
+            select(KbChunk.section_id, KbChunk.id, KbChunk.content)
+            .where(KbChunk.report_id == report_id)
+            .order_by(KbChunk.id)
+        )
+    out: dict[str, list] = {}
+    for section_id, chunk_id, content in rows:
+        out.setdefault(section_id.hex, []).append((chunk_id, content))
+    return out
 
-    async def reingest(report_id: uuid.UUID, section_ids: list[uuid.UUID]) -> None:
-        calls.append((report_id, section_ids))
 
-    cfg = config(sessions, reingest_sections=reingest)
+async def test_ingested_report_reingests_only_changed_sections_in_the_same_transaction(
+    sessions, owner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = config(sessions, embedder=FakeEmbedder())
     await assemble_report(
         make_state(owner, section(A, "Alpha.", ["x"]), section(B, "Beta.", ["y"])), cfg
     )
-    assert calls == []  # not ingested yet
+    assert await chunks(sessions, owner[1]) == {}  # not ingested yet: nothing is chunked
 
-    async with sessions() as s, s.begin():
-        await s.execute(update(Report).where(Report.id == owner[1]).values(kb_ingested=True))
+    async with sessions() as s, s.begin():  # the user ingests the report (RP-39)
+        await ingest_report(s, owner[1], embedder=FakeEmbedder())
+    before = await chunks(sessions, owner[1])
+
     await assemble_report(
         make_state(owner, section(A, "Alpha, revised.", ["x"]), section(B, "Beta.", ["y"])), cfg
     )
-    assert calls == [(owner[1], [uuid.UUID(hex=A)])]
+    after = await chunks(sessions, owner[1])
+    assert after[B] == before[B]  # untouched section keeps its exact chunk rows
+    assert "Alpha, revised." in " ".join(c for _, c in after[A])
+
+    # A failing re-ingest rolls the whole assembly back, sections included.
+    async def ingest_fails(*args, **kwargs) -> int:
+        raise RuntimeError("embedding model missing")
+
+    monkeypatch.setattr(assemble, "ingest_report", ingest_fails)
+    snap = await snapshot(sessions, owner[1])
+    with pytest.raises(RuntimeError, match="embedding model missing"):
+        await assemble_report(
+            make_state(owner, section(A, "Alpha, third.", ["x"]), section(B, "Beta.", ["y"])), cfg
+        )
+    assert await snapshot(sessions, owner[1]) == snap
+    assert await chunks(sessions, owner[1]) == after
