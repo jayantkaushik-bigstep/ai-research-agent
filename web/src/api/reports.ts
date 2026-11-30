@@ -81,6 +81,12 @@ const reportsApi = api.enhanceEndpoints({ addTagTypes: ["Report", "Quota"] }).in
         { type: "Report", id },
       ],
     }),
+    // Resumes a failed run from its last checkpoint (RP-26). The body isn't used: progress
+    // arrives over the report's event stream.
+    retryReport: build.mutation<unknown, string>({
+      query: (id) => ({ url: `/reports/${encodeURIComponent(id)}/retry`, method: "POST" }),
+      invalidatesTags: (_result, _error, id) => [{ type: "Report", id }],
+    }),
   }),
 });
 
@@ -89,4 +95,5 @@ export const {
   useGetQuotaQuery,
   useCreateReportMutation,
   useDeleteReportMutation,
+  useRetryReportMutation,
 } = reportsApi;

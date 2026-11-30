@@ -43,4 +43,7 @@ export const handlers = [
     );
   }),
   http.delete("/api/reports/:id", () => new HttpResponse(null, { status: 204 })),
+  // RP-26 (live progress). The report's event stream is an EventSource, faked in tests with
+  // src/test/fakeEventSource.ts because jsdom has no EventSource.
+  http.post("/api/reports/:id/retry", () => new HttpResponse(null, { status: 202 })),
 ];
