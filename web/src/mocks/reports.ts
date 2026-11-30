@@ -79,6 +79,7 @@ export const sampleReport: ReportDetail = {
       title: "Heat pump installation cost survey",
     },
   ],
+  clarification: null,
 };
 
 export const sampleVersions: Record<string, SectionVersion[]> = {
@@ -110,6 +111,12 @@ const notFound = () => HttpResponse.json({ error: "not_found", request_id: null 
 
 /** Reports API (RP-21) mocks. An unknown report or section is a 404, as the backend returns. */
 export const reportHandlers = [
+  http.post("/api/reports/:reportId/feedback", ({ params }) =>
+    params.reportId === sampleReport.id ? new HttpResponse(null, { status: 202 }) : notFound(),
+  ),
+  http.post("/api/reports/:reportId/finalize", ({ params }) =>
+    params.reportId === sampleReport.id ? new HttpResponse(null, { status: 202 }) : notFound(),
+  ),
   http.get("/api/reports/:reportId", ({ params }) =>
     params.reportId === sampleReport.id ? HttpResponse.json(sampleReport) : notFound(),
   ),
