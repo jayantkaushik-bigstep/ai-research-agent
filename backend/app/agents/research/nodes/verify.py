@@ -21,6 +21,7 @@ section's draft under `section` (and `report_id` for logs); output is
 Logs carry ids, counts and exception types only, never claim or evidence text.
 """
 
+import html
 import logging
 from collections import defaultdict
 from typing import Any, Literal, TypedDict
@@ -180,14 +181,17 @@ async def _call(
     """One strong-LLM call for a batch; a provider error (after retries and fallback) or an
     answer that doesn't parse returns None."""
     used = list(dict.fromkeys(eid for i in batch for eid in cited[i]))
+    # Escaped so a page (or a claim drawn from one) can't close its delimiter and pose as
+    # instructions; same rule as the write node.
     variables = {
         "evidence": "\n".join(
-            f'<evidence id="{eid}" source="{evidence[eid].source_key}">{evidence[eid].text}'
-            "</evidence>"
+            f'<evidence id="{_escape(eid)}" source="{_escape(evidence[eid].source_key)}">'
+            f"{_escape(evidence[eid].text)}</evidence>"
             for eid in used
         ),
         "claims": "\n".join(
-            f'<claim id="{i}" cites="{" ".join(cited[i])}">{claims[i]}</claim>' for i in batch
+            f'<claim id="{i}" cites="{_escape(" ".join(cited[i]))}">{_escape(claims[i])}</claim>'
+            for i in batch
         ),
     }
     try:
@@ -204,6 +208,10 @@ async def _call(
             len(batch),
         )
     return answer
+
+
+def _escape(text: str) -> str:
+    return html.escape(text, quote=True)
 
 
 def _batches(claims: dict[int, str]) -> list[list[int]]:
