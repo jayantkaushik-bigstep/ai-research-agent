@@ -1,7 +1,8 @@
 """FastAPI app shell (RP-22): lifespan resources, health/readiness, request ids and errors.
 
-- Lifespan opens the database engine, the LangGraph Postgres checkpointer (creating its tables
-  with `setup()`) and a Redis client, and closes them on shutdown. They live on `app.state`.
+- Lifespan opens the database engine (and a session factory on it), the LangGraph Postgres
+  checkpointer (creating its tables with `setup()`), a Redis client and the run event bus, and
+  closes them on shutdown. They live on `app.state`.
 - `/api/health` is liveness only; `/api/ready` pings Postgres and Redis and returns 503 when
   either is down.
 - Every request gets an id (a valid incoming `X-Request-ID`, or a new one). It is echoed in the
@@ -29,12 +30,14 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 from sqlalchemy import make_url, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.api import routes_events
 from app.config import Settings, get_settings
+from app.events.bus import EventBus
 from app.logs import configure_logging, request_id_var
 from app.quota import QuotaExceeded, ReportNotFound
 from app.schemas.system import ErrorBody, Health, QuotaErrorBody, Readiness
@@ -176,8 +179,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async with pool:
                 checkpointer = AsyncPostgresSaver(pool)
                 await checkpointer.setup()
+                sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
                 app.state.engine = engine
+                app.state.sessionmaker = sessionmaker
                 app.state.redis = redis
+                app.state.events = EventBus(sessionmaker, redis)
                 app.state.checkpointer = checkpointer
                 logger.info("API started", extra={"env": cfg.env})
                 yield
@@ -200,6 +206,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.add_exception_handler(QuotaExceeded, _quota_exceeded)
     app.add_exception_handler(ReportNotFound, _not_found)
+    app.include_router(routes_events.router)
 
     @app.get("/api/health", response_model=Health, tags=["system"])
     async def health() -> Health:

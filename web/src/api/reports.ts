@@ -1,6 +1,7 @@
 import { api } from "./baseApi";
 
-// Report list, creation, deletion and the daily quota (RP-25), and one report's view (RP-28).
+// Report list, creation, deletion and the daily quota (RP-25), one report's view (RP-28), and
+// feedback and finalize (RP-29).
 //
 // These types mirror what the reports API (RP-21) and quotas (RP-18) will return; the status
 // values match `ReportStatus` in backend/app/db/models.py. Switch to the generated types in
@@ -53,6 +54,9 @@ const ACTIVE_STATUSES: ReadonlySet<ReportStatus> = new Set([
   "revising",
 ]);
 
+/** How often a page refreshes a report (or the list) while the worker is busy with it. */
+export const ACTIVE_POLL_MS = 5000;
+
 export function isActive(status: ReportStatus): boolean {
   return ACTIVE_STATUSES.has(status);
 }
@@ -102,8 +106,16 @@ export interface ReportSection {
 
 /** `GET /api/reports/{id}` */
 export interface ReportDetail extends ReportSummary {
+  /** Whether the report is in the chat knowledge base (`reports.kb_ingested`, RP-43). */
+  kb_ingested: boolean;
   sections: ReportSection[];
   sources: ReportSource[];
+  /**
+   * The feedback router's question when it couldn't tell what a request meant
+   * (`needs_clarification`, T16), while the report is `awaiting_feedback`; null otherwise.
+   * Plain text, shown as text.
+   */
+  clarification: string | null;
 }
 
 /** One item of `GET /api/reports/{id}/sections/{sid}/versions`, oldest first. */
@@ -112,6 +124,33 @@ export interface SectionVersion {
   content: string;
   change_request: string | null;
   created_at: string;
+}
+
+// Feedback (RP-29). `POST /api/reports/{id}/feedback` takes a change request for one section
+// (`section_id` set: the router's classifier is skipped) or for the whole report (the router
+// picks the target sections, or asks a clarification question). Both it and
+// `POST …/finalize` are accepted with a 2xx whose body isn't used: the report is refetched.
+
+export const FEEDBACK_MAX_CHARS = 2000;
+
+export interface FeedbackRequest {
+  message: string;
+  /** Omitted for feedback on the whole report. */
+  section_id?: string;
+}
+
+/**
+ * Sections being rewritten right now. While the report is `revising`, the targeted sections are
+ * `drafting` (or `pending`, for a section the request adds); every other section is untouched
+ * (Contract 2), so it doesn't show as updating.
+ */
+export function revisingSectionIds(report: ReportDetail): Set<string> {
+  if (report.status !== "revising") return new Set();
+  return new Set(
+    report.sections
+      .filter((section) => section.status === "drafting" || section.status === "pending")
+      .map((section) => section.id),
+  );
 }
 
 const reportsApi = api.enhanceEndpoints({ addTagTypes: ["Report", "Quota"] }).injectEndpoints({
@@ -155,6 +194,21 @@ const reportsApi = api.enhanceEndpoints({ addTagTypes: ["Report", "Quota"] }).in
       query: (id) => ({ url: `/reports/${encodeURIComponent(id)}/retry`, method: "POST" }),
       invalidatesTags: (_result, _error, id) => [{ type: "Report", id }],
     }),
+    sendFeedback: build.mutation<unknown, FeedbackRequest & { reportId: string }>({
+      query: ({ reportId, ...body }) => ({
+        url: `/reports/${encodeURIComponent(reportId)}/feedback`,
+        method: "POST",
+        body,
+      }),
+      invalidatesTags: (_result, _error, { reportId }) => [{ type: "Report", id: reportId }],
+    }),
+    finalizeReport: build.mutation<unknown, string>({
+      query: (id) => ({ url: `/reports/${encodeURIComponent(id)}/finalize`, method: "POST" }),
+      invalidatesTags: (_result, _error, id) => [
+        { type: "Report", id: "LIST" },
+        { type: "Report", id },
+      ],
+    }),
   }),
 });
 
@@ -166,4 +220,6 @@ export const {
   useCreateReportMutation,
   useDeleteReportMutation,
   useRetryReportMutation,
+  useSendFeedbackMutation,
+  useFinalizeReportMutation,
 } = reportsApi;

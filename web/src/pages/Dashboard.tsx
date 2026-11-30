@@ -18,6 +18,7 @@ import { useState } from "react";
 
 import { errorMessage } from "../api/errors";
 import {
+  ACTIVE_POLL_MS,
   isActive,
   useDeleteReportMutation,
   useListReportsQuery,
@@ -27,8 +28,6 @@ import { NewReportForm } from "../components/NewReportForm";
 import { StatusChip } from "../components/StatusChip";
 
 /** How often the list refreshes while a report is still being worked on. */
-export const ACTIVE_POLL_MS = 5000;
-
 function formatCreated(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }

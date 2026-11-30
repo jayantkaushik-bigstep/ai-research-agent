@@ -15,11 +15,14 @@ def assert_is_test_database(url: str) -> None:
         raise RuntimeError(f"Refusing to run DB tests: database {name!r} is not a test database")
 
 
-def add_user(conn: Connection, email: str | None = None) -> uuid.UUID:
+def add_user(
+    conn: Connection, email: str | None = None, *, user_id: uuid.UUID | None = None
+) -> uuid.UUID:
     email = email or f"user-{uuid.uuid4().hex[:8]}@example.test"
-    return conn.execute(
-        insert(User).values(email=email, password_hash="not-a-real-hash").returning(User.id)
-    ).scalar_one()
+    values = {"email": email, "password_hash": "not-a-real-hash"}
+    if user_id is not None:
+        values["id"] = user_id
+    return conn.execute(insert(User).values(**values).returning(User.id)).scalar_one()
 
 
 def add_report(conn: Connection, user_id: uuid.UUID) -> uuid.UUID:

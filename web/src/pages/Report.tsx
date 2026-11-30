@@ -1,20 +1,50 @@
 import Alert from "@mui/material/Alert";
 import CircularProgress from "@mui/material/CircularProgress";
+import Paper from "@mui/material/Paper";
+import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useParams } from "react-router";
 
-import { useGetReportQuery } from "../api/reports";
+import { ACTIVE_POLL_MS, revisingSectionIds, useGetReportQuery } from "../api/reports";
+import { ChatWindow } from "../components/ChatWindow";
+import { FeedbackBox, FinalizeButton } from "../components/FeedbackBox";
 import { ReferenceList } from "../components/ReferenceList";
 import { SectionView } from "../components/SectionView";
 
-/** A research report: sections in outline order, then the cited sources. */
+/**
+ * A research report: sections in outline order, the cited sources, then chat about it. While it
+ * waits for feedback, each section takes a change request, the whole report takes one, and it
+ * can be finalized.
+ */
 export function Report() {
   const { reportId = "" } = useParams();
+  const [polling, setPolling] = useState(false);
+  // A feedback or finalize request the server accepted. The report can stay `awaiting_feedback`
+  // until the worker picks the job up, so the page stays locked and refreshing until then.
+  const [accepted, setAccepted] = useState<{
+    reportId: string;
+    kind: "feedback" | "finalize";
+    updatedAt: string;
+  } | null>(null);
   // currentData, not data: while another report loads, don't show the previous one.
   const { currentData: report, error, isLoading, isFetching } = useGetReportQuery(reportId, {
     skip: !reportId,
+    pollingInterval: polling ? ACTIVE_POLL_MS : 0,
   });
+
+  // Still waiting on the accepted request: the report hasn't moved on yet. Feedback counts as
+  // picked up once the report changes; finalize only once it leaves `awaiting_feedback`.
+  const waitingFor =
+    report !== undefined &&
+    accepted?.reportId === report.id &&
+    report.status === "awaiting_feedback" &&
+    (accepted.kind === "finalize" || report.updated_at === accepted.updatedAt)
+      ? accepted.kind
+      : null;
+  // Live research progress comes over SSE (RP-26); this page only refreshes for feedback.
+  const shouldPoll = report?.status === "revising" || waitingFor !== null;
+  if (shouldPoll !== polling) setPolling(shouldPoll);
 
   const sourcesByLabel = useMemo(
     () => new Map((report?.sources ?? []).map((source) => [source.label, source])),
@@ -22,6 +52,10 @@ export function Report() {
   );
   const sections = useMemo(
     () => [...(report?.sections ?? [])].sort((a, b) => a.position - b.position),
+    [report],
+  );
+  const revisingIds = useMemo(
+    () => (report ? revisingSectionIds(report) : new Set<string>()),
     [report],
   );
 
@@ -32,20 +66,76 @@ export function Report() {
     return <Alert severity="error">{message}</Alert>;
   }
 
+  // Feedback is open while the report waits for it, and shown (locked) while a revision runs.
+  const reviewing = report.status === "awaiting_feedback" || report.status === "revising";
+  const locked = report.status !== "awaiting_feedback" || waitingFor !== null;
+  const accept = (kind: "feedback" | "finalize") => () =>
+    setAccepted({ reportId: report.id, kind, updatedAt: report.updated_at });
+  let reviewStatus = "Request a change to one section or to the whole report, or finalize it.";
+  if (waitingFor === "finalize") reviewStatus = "Finalizing the report…";
+  else if (waitingFor === "feedback") reviewStatus = "Feedback sent. Starting the revision…";
+  else if (report.status === "revising")
+    reviewStatus =
+      revisingIds.size === 0
+        ? "Working out which sections your feedback affects…"
+        : `Revising ${revisingIds.size} ${revisingIds.size === 1 ? "section" : "sections"}…`;
+
   return (
     <>
       <Typography variant="h4" component="h1" gutterBottom>
         {report.topic}
       </Typography>
+      {report.status === "done" && (
+        <Alert severity="success" sx={{ mb: 3 }}>
+          This report is finalized.
+        </Alert>
+      )}
+      {reviewing && (
+        <Paper
+          // A fresh box per report, so a draft or an error never carries over to another one.
+          key={report.id}
+          variant="outlined"
+          component="section"
+          aria-label="Feedback"
+          sx={{ p: 2, mb: 4 }}
+        >
+          <Stack
+            direction="row"
+            spacing={2}
+            useFlexGap
+            sx={{ alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", mb: 2 }}
+          >
+            <Typography role="status">{reviewStatus}</Typography>
+            <FinalizeButton
+              reportId={report.id}
+              disabled={locked}
+              onFinalized={accept("finalize")}
+            />
+          </Stack>
+          <FeedbackBox
+            reportId={report.id}
+            clarification={locked ? null : report.clarification}
+            disabled={locked}
+            onSent={accept("feedback")}
+          />
+        </Paper>
+      )}
       {sections.map((section) => (
         <SectionView
           key={section.id}
           reportId={report.id}
           section={section}
           sourcesByLabel={sourcesByLabel}
+          requestChange={reviewing ? (locked ? "disabled" : "enabled") : "hidden"}
+          revising={revisingIds.has(section.id)}
+          onFeedbackSent={accept("feedback")}
         />
       ))}
       <ReferenceList sources={report.sources} />
+      {/* Chat needs the finished sections to ingest (RP-43). */}
+      {(report.status === "awaiting_feedback" || report.status === "done") && (
+        <ChatWindow reportId={report.id} />
+      )}
     </>
   );
 }

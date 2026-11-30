@@ -438,6 +438,7 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 **T19. Event bus and SSE**
 - Create: `app/events/bus.py` (insert into `run_events` + Redis `PUBLISH`), `app/api/routes_events.py`.
 - SSE: replay from `Last-Event-ID`, then go live; heartbeat every 15 s; ownership check.
+- (Updated during RP-19: the endpoint is `GET /api/reports/{id}/events`, built on FastAPI's own SSE support (`EventSourceResponse`, which sends the 15 s `: ping`). Wire format, matching `web/src/hooks/useRunEvents.ts` (RP-26): one message per `run_events` row with `id` = row id, `event` = its type, `data` = its payload as JSON. The client resumes with the `Last-Event-ID` header or `?last_event_id=`; the larger wins. The Redis message carries only the event id, as a wake-up: the stream always reads `id > last sent` from Postgres, so it can't duplicate or reorder events, and it also polls every 15 s, so an event whose Redis publish failed still arrives. `EventBus.publish` commits the row on its own short transaction under a per-report advisory lock, so one report's events become visible in id order and a reconnect can't skip an id; it refuses event types that aren't short lowercase words, and `error` (it would fire the browser's connection-error handler). The Redis subscription opens before the response starts, so Redis being down is a 503 with the usual error body; a Redis failure mid-stream ends the stream and the browser reconnects. Streams never end by themselves, so `make dev-api` and the compose `api` service pass `--timeout-graceful-shutdown 3`. The current user comes from `app/deps.py` (`current_user_id`, a fixed built-in local user id); the `users` row for it is not created yet, which T21 must do. Event payloads are not in the OpenAPI schema (FastAPI documents only the SSE envelope), so the web keeps hand-written types for them; T20 defines the event set. SQL is in `app/db/repositories/run_events.py`.)
 - Tests:
   - a reconnect gets the missed events in order, with no duplicates
   - unknown report → 404
@@ -527,6 +528,7 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 **T29. Feedback UX**
 - Create: `components/FeedbackBox.tsx`.
 - A per-section "Request change", a global box, a "revising" spinner on targeted sections only, a Finalize button, and the clarification question shown inline.
+- (Updated during RP-29: the reports API isn't built yet, so the client defines the contract and **T21/T20 must match it**. `POST …/feedback` takes `{message, section_id?}` (message 1-2000 characters, trimmed; `section_id` omitted for the whole report); `POST …/finalize` takes no body; for both a 2xx body is ignored and the client refetches `GET /api/reports/{id}`. `GET /api/reports/{id}` gains `clarification: string | null`, the `needs_clarification` question while the report is back in `awaiting_feedback` (null otherwise; cleared once the next request is accepted). A section shows as updating iff the report is `revising` and the section is `drafting` (or `pending`, for one the request adds), so T20 must set only the target sections to those statuses and leave the others as they are. Preferably T21 sets `revising` (and, for a section request, that section to `drafting`) in the same transaction as the state guard, before enqueueing, so a second request gets a 409 at once; the client also copes with the worker doing it later: after an accepted request it locks feedback and Finalize and polls the report every 5 s until `updated_at` or the status changes (finalize: until the status leaves `awaiting_feedback`). The report page polls only for this and while `revising`; research progress stays on SSE. Also built: Finalize asks for confirmation, and feedback controls are locked while revising and hidden once `done`. A 429 shows the server's `error` and, with `reset_at` null (the per-report cap), that the report can still be finalized; a 409 says the report is busy.)
 - Tests: section requests send `section_id`; only targeted sections show as updating
 - Deps: T26, T28 · Completeness 8/10
 
@@ -589,7 +591,11 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 
 **T40. Retriever**
 - Create: `app/kb/retriever.py`: pgvector cosine (`<=>`) top-k=5, **filtered by report_id (which belongs to the user)**, returning scores; uses the HNSW index.
-- Tests: isolation between two users' reports; ordering; threshold
+- As built (RP-40):
+  - SQL in `app/db/repositories/kb.py`. The query checks ownership itself (`EXISTS` on `reports.user_id`); an unknown or foreign report raises `ReportNotFound` (404).
+  - Score is cosine similarity (`1 - distance`). The `CHAT_MIN_SCORE` gate lives in the retriever: if the best chunk is below it, the result is empty; otherwise the full top-k returns. T41's gate is "no chunks".
+  - Index: the query keeps the `ORDER BY embedding <=> q LIMIT k` shape, so HNSW is usable. For one report the planner normally picks the `report_id` B-tree plus an exact sort. pgvector filters after the HNSW scan (`ef_search` 40), so the query sets `hnsw.iterative_scan = strict_order` (pgvector ≥ 0.8) per transaction.
+- Tests: isolation between two users' reports; ordering; threshold; k above the chunk count; empty KB; several sections; the HNSW plan still fills k under the report filter
 - Deps: T39 · Completeness 9/10
 
 **T41. Chat graph**
@@ -653,6 +659,7 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 - Create: `eval/evaluators/chat.py`: faithfulness, answer relevancy, context precision/recall (RAGAS configured with our LLM, or our own judges), refusal accuracy (unanswerable → refused; answerable → not refused).
 - Tests: refusal metric on fixtures
 - Deps: T41, T44 · Completeness 9/10
+- (Updated during RP-46: own judges instead of Ragas, sharing RP-45's judge, now in `eval/evaluators/judge.py`. The runner (T48) returns `{"turn": ChatTurnSnapshot}` per question: question, answer, `refused` from the graph's not-found state (score gate or `NOT_IN_REPORT`), all retrieved chunks with section and score, and the final citations. Context recall is judged against the expected aspect's description, because report sections carry no aspect ids. Metrics that don't apply (answer metrics on a refusal, context metrics on an unanswerable question) score None.)
 
 **T47. System metrics**
 - Create: `eval/system_metrics.py`, pulling runs from LangSmith by experiment tag:
