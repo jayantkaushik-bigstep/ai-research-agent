@@ -48,7 +48,7 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.3.3 # setup-uv publishes no floating major tags
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
@@ -70,7 +70,7 @@ jobs:
         working-directory: eval
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.3.3
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
