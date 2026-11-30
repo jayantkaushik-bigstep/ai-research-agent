@@ -4,6 +4,31 @@
  */
 
 export interface paths {
+    "/api/chats/{chat_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Messages
+         * @description The chat's questions and answers, oldest first.
+         */
+        get: operations["list_messages_api_chats__chat_id__messages_get"];
+        put?: never;
+        /**
+         * Ask
+         * @description Ask a question: `token` events with the answer, then one `citations` event (or a
+         *     `failure` event). Counts against the daily chat message quota.
+         */
+        post: operations["ask_api_chats__chat_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -107,6 +132,50 @@ export interface paths {
          * @description Delete the report, everything stored under it and its checkpoint threads.
          */
         delete: operations["delete_report_api_reports__report_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reports/{report_id}/analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Analysis
+         * @description The report's newest analysis and whether it is stale; null if it was never analysed.
+         */
+        get: operations["get_analysis_api_reports__report_id__analysis_get"];
+        put?: never;
+        /**
+         * Start Analysis
+         * @description Analyse the report (sentiment and recommendations). Counts one of today's analyses.
+         */
+        post: operations["start_analysis_api_reports__report_id__analysis_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reports/{report_id}/chats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Chat
+         * @description Start a chat about the report. The report must be prepared for questions (ingested).
+         */
+        post: operations["create_chat_api_reports__report_id__chats_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -240,6 +309,108 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * Analysis
+         * @description `GET /api/reports/{id}/analysis` (null when the report was never analysed).
+         */
+        Analysis: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Dropped Items
+             * @default 0
+             */
+            dropped_items: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Missing */
+            missing: components["schemas"]["MissingPart"][];
+            overall: components["schemas"]["OverallSentiment"] | null;
+            recommendations: components["schemas"]["Recommendations"];
+            /** Sections */
+            sections: components["schemas"]["SectionSentiment"][];
+            /** Sources */
+            sources: components["schemas"]["SourceSentiment"][];
+            /** Stale */
+            stale: boolean;
+        };
+        /**
+         * AskBody
+         * @description `POST /api/chats/{cid}/messages`
+         */
+        AskBody: {
+            /** Content */
+            content: string;
+        };
+        /**
+         * ChatCitation
+         * @description One citation of an answer: the report section the passage came from and the fetched
+         *     source it cites (a stable `S` label and its URL).
+         */
+        ChatCitation: {
+            /** Section Id */
+            section_id: string;
+            /** Section Title */
+            section_title: string;
+            /** Source Label */
+            source_label: string;
+            /** Source Url */
+            source_url: string;
+        };
+        /**
+         * ChatMessage
+         * @description One item of `GET /api/chats/{cid}/messages`, oldest first.
+         */
+        ChatMessage: {
+            /** Citations */
+            citations: components["schemas"]["ChatCitation"][];
+            /** Content */
+            content: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Not Found */
+            not_found: boolean;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+        };
+        /**
+         * ChatSession
+         * @description `POST /api/reports/{id}/chats` → 201.
+         */
+        ChatSession: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Report Id
+             * Format: uuid
+             */
+            report_id: string;
+        };
+        /**
          * ClaimVerdict
          * @enum {string}
          */
@@ -274,6 +445,17 @@ export interface components {
             status: "ok";
         };
         /**
+         * MissingPart
+         * @description A part the analysis couldn't produce: `section:<id>`, `source:<label>`, `overall` or
+         *     `recommendations`. `reason` is the app's own text, never the model's.
+         */
+        MissingPart: {
+            /** Part */
+            part: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
          * NewReport
          * @description `POST /api/reports`
          */
@@ -305,6 +487,16 @@ export interface components {
             subtopics?: string[];
             /** Title */
             title: string;
+        };
+        /** OverallSentiment */
+        OverallSentiment: {
+            /** Justification */
+            justification: string;
+            /**
+             * Sentiment
+             * @enum {string}
+             */
+            sentiment: "positive" | "neutral" | "negative";
         };
         /**
          * Quota
@@ -351,6 +543,26 @@ export interface components {
              * @enum {string}
              */
             status: "ok" | "unavailable";
+        };
+        /** Recommendation */
+        Recommendation: {
+            /** Section Ids */
+            section_ids: string[];
+            /** Source Labels */
+            source_labels: string[];
+            /** Text */
+            text: string;
+        };
+        /** Recommendations */
+        Recommendations: {
+            /** Next Steps */
+            next_steps: components["schemas"]["Recommendation"][];
+            /** Opportunities */
+            opportunities: components["schemas"]["Recommendation"][];
+            /** Risks */
+            risks: components["schemas"]["Recommendation"][];
+            /** Takeaways */
+            takeaways: components["schemas"]["Recommendation"][];
         };
         /** ReportClaim */
         ReportClaim: {
@@ -469,6 +681,21 @@ export interface components {
              */
             updated_at: string;
         };
+        /** SectionSentiment */
+        SectionSentiment: {
+            /** Rationale */
+            rationale: string;
+            /**
+             * Section Id
+             * Format: uuid
+             */
+            section_id: string;
+            /**
+             * Sentiment
+             * @enum {string}
+             */
+            sentiment: "positive" | "neutral" | "negative";
+        };
         /**
          * SectionStatus
          * @enum {string}
@@ -491,6 +718,18 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** SourceSentiment */
+        SourceSentiment: {
+            /** Label */
+            label: string;
+            /** Rationale */
+            rationale: string;
+            /**
+             * Sentiment
+             * @enum {string}
+             */
+            sentiment: "positive" | "neutral" | "negative";
+        };
     };
     responses: never;
     parameters: never;
@@ -500,6 +739,126 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_messages_api_chats__chat_id__messages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatMessage"][];
+                };
+            };
+            /** @description Unknown report or chat (or another user's) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description A quota is used up */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    ask_api_chats__chat_id__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description Unknown report or chat (or another user's) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The chat is answering another question */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description A quota is used up */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["QuotaErrorBody"];
+                };
+            };
+            /** @description Redis is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     health_api_health_get: {
         parameters: {
             query?: never;
@@ -789,6 +1148,178 @@ export interface operations {
                 };
             };
             /** @description The report is in the wrong state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description A quota is used up */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_analysis_api_reports__report_id__analysis_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Analysis"] | null;
+                };
+            };
+            /** @description Unknown report (or another user's) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description A quota is used up */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    start_analysis_api_reports__report_id__analysis_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown report (or another user's) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The report is in the wrong state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description A quota is used up */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaErrorBody"];
+                };
+            };
+            /** @description The job queue is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_chat_api_reports__report_id__chats_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSession"];
+                };
+            };
+            /** @description Unknown report or chat (or another user's) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The report isn't ingested yet */
             409: {
                 headers: {
                     [name: string]: unknown;

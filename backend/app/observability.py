@@ -8,6 +8,8 @@
   worker startup, before any graph runs.
 - `run_config()` builds the `config` passed to `graph.ainvoke(...)`: tags and metadata that let
   runs be filtered and compared in LangSmith (by report and pipeline version).
+- `LlmCallCounter` is a callback that counts a run's LLM calls, for the global LLM budget
+  (`app.quota.record_llm_calls`). The worker's jobs and the chat API (RP-42) use it.
 
 Privacy (CLAUDE.md Contract 6): traces carry a keyed hash of the user id, never an email or the
 raw id. The hash is an HMAC keyed by the app secret, so it can't be matched back to database ids
@@ -23,6 +25,7 @@ import uuid
 from typing import Any
 
 import langsmith
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.runnables import RunnableConfig
 from langsmith import utils as langsmith_utils
 
@@ -91,3 +94,18 @@ def run_config(
     if run_name:
         config["run_name"] = run_name
     return config
+
+
+class LlmCallCounter(BaseCallbackHandler):
+    """Counts LLM calls (every model attempt, fallbacks included) made under one run config."""
+
+    run_inline = True  # a plain counter: no need for a thread per callback
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def on_chat_model_start(self, *args: Any, **kwargs: Any) -> None:
+        self.calls += 1
+
+    def on_llm_start(self, *args: Any, **kwargs: Any) -> None:
+        self.calls += 1

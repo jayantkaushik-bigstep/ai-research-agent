@@ -10,6 +10,14 @@ from arq.connections import ArqRedis
 
 START_REPORT = "start_report"
 RESUME_REPORT = "resume_report"
+RUN_ANALYSIS = "run_analysis"
+
+
+def analysis_job_id(report_id: object) -> str:
+    """One analysis job per report at a time: arq refuses a second job with this id while one is
+    queued or running. `run_analysis` keeps no result (`keep_result=0`, `app.worker.main`), so
+    the id is free again as soon as the job ends."""
+    return f"analysis:{report_id}"
 
 
 class ArqJobQueue:
@@ -19,7 +27,7 @@ class ArqJobQueue:
     def __init__(self, redis: ArqRedis) -> None:
         self.redis = redis
 
-    async def enqueue(self, function: str, *args: Any, job_id: str | None = None) -> None:
-        """Enqueue `function(*args)`. Raises if the job could not be queued."""
-        # arq returns None when a job with this id is queued already: nothing more to do.
-        await self.redis.enqueue_job(function, *args, _job_id=job_id)
+    async def enqueue(self, function: str, *args: Any, job_id: str | None = None) -> bool:
+        """Enqueue `function(*args)`. False when a job with `job_id` is queued or running already
+        (or its result is still kept); raises if the job could not be queued."""
+        return await self.redis.enqueue_job(function, *args, _job_id=job_id) is not None

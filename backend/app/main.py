@@ -5,6 +5,8 @@
   worker job queue (arq, on the same Redis connections), and closes them on shutdown. They live
   on `app.state`, with the settings. The checkpointer loads research checkpoints back with the
   research graph's serializer (the reports API reads paused reports' outline and question).
+  The chat graph (RP-42 runs it inline) gets its own saver on the same connection pool, with the
+  chat graph's serializer.
 - `/api/health` is liveness only; `/api/ready` pings Postgres and Redis and returns 503 when
   either is down.
 - Every request gets an id (a valid incoming `X-Request-ID`, or a new one). It is echoed in the
@@ -29,14 +31,16 @@ from arq.connections import ArqRedis
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.agents.chat.graph import build_chat_graph, chat_checkpoint_serde
 from app.agents.research.state import checkpoint_serde
-from app.api import routes_events, routes_reports
+from app.api import routes_analysis, routes_chat, routes_events, routes_reports
 from app.config import Settings, get_settings
 from app.db.session import open_checkpointer
 from app.events.bus import EventBus
@@ -175,6 +179,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 app.state.redis = redis
                 app.state.events = EventBus(sessionmaker, redis)
                 app.state.checkpointer = checkpointer
+                app.state.chat_graph = build_chat_graph(
+                    AsyncPostgresSaver(checkpointer.conn, serde=chat_checkpoint_serde())
+                )
                 # Shares the Redis client's connection pool (closed with the client).
                 app.state.jobs = ArqJobQueue(ArqRedis(connection_pool=redis.connection_pool))
                 logger.info("API started", extra={"env": cfg.env})
@@ -200,6 +207,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(ReportNotFound, _not_found)
     app.include_router(routes_events.router)
     app.include_router(routes_reports.router)
+    app.include_router(routes_analysis.router)
+    app.include_router(routes_chat.router)
 
     @app.get("/api/health", response_model=Health, tags=["system"])
     async def health() -> Health:

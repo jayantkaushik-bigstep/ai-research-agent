@@ -10,8 +10,10 @@ Log ids, never emails, tokens or URLs with credentials (security rules: no PII i
 import json
 import logging
 import sys
+import traceback
 from contextvars import ContextVar
 from datetime import UTC, datetime
+from typing import Any
 
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 
@@ -72,3 +74,15 @@ def configure_logging(level: int = logging.INFO) -> None:
         logging.getLogger(name).propagate = True
     # The request middleware writes its own access line, with the request id.
     logging.getLogger("uvicorn.access").disabled = True
+
+
+def log_error_type(
+    logger: logging.Logger, text: str, exc: BaseException, *, extra: dict[str, Any] | None = None
+) -> None:
+    """Log an error as `text (ExceptionType)` with the frames it was raised from, but never the
+    exception's message: a validation or provider error can quote the user's own input (a
+    question, feedback, an outline edit), which must not reach the logs (Contract 6)."""
+    frames = traceback.format_list(traceback.extract_tb(exc.__traceback__))
+    logger.error(
+        "%s (%s)", text, type(exc).__name__, extra={**(extra or {}), "trace": "".join(frames)}
+    )

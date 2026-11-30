@@ -56,7 +56,6 @@ user's usage (`app.quota.record_llm_calls`) when the job ends, in its own short 
 
 import asyncio
 import logging
-import traceback
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -64,7 +63,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from arq.worker import Retry
-from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command, StateSnapshot
@@ -75,7 +73,8 @@ from app.db.models import Report, ReportStatus
 from app.db.repositories import reports
 from app.events.bus import EventBus
 from app.kb import ingest as kb_ingest
-from app.observability import run_config
+from app.logs import log_error_type
+from app.observability import LlmCallCounter, run_config
 from app.quota import record_llm_calls
 
 logger = logging.getLogger(__name__)
@@ -119,21 +118,6 @@ RECONCILABLE = {
     ReportStatus.revising,
     ReportStatus.awaiting_feedback,
 }
-
-
-class LlmCallCounter(BaseCallbackHandler):
-    """Counts LLM calls (every model attempt, fallbacks included) made under one run config."""
-
-    run_inline = True  # a plain counter: no need for a thread per callback
-
-    def __init__(self) -> None:
-        self.calls = 0
-
-    def on_chat_model_start(self, *args: Any, **kwargs: Any) -> None:
-        self.calls += 1
-
-    def on_llm_start(self, *args: Any, **kwargs: Any) -> None:
-        self.calls += 1
 
 
 class Progress:
@@ -550,16 +534,8 @@ async def _fail_quietly(ctx: dict[str, Any], report: Report, message: str) -> No
 
 
 def _log_failure(message: str, report_id: uuid.UUID, exc: BaseException, **extra: Any) -> None:
-    """Log the exception type and where it was raised, but not its message: a validation error
-    quotes the user's own input (outline edits, feedback), which must not reach the logs."""
-    frames = traceback.format_list(traceback.extract_tb(exc.__traceback__))
-    logger.error(
-        "%s report_id=%s (%s)",
-        message,
-        report_id,
-        type(exc).__name__,
-        extra={**extra, "trace": "".join(frames)},
-    )
+    """The exception type and frames, never its message (`app.logs.log_error_type`)."""
+    log_error_type(logger, f"{message} report_id={report_id}", exc, extra=extra)
 
 
 async def _record_llm_calls(ctx: dict[str, Any], user_id: uuid.UUID, calls: int) -> None:

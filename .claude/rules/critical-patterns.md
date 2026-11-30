@@ -58,6 +58,14 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
   itself (e.g. A's result in the checkpoint's `pending_writes`) instead of an unrelated event, and
   prove the fix by slowing the other branch (a short sleep) to reproduce the CI failure.
 
+- **A job with no status of its own, guarded only by the client** (near-miss, RP-37 review) — the
+  analysis job doesn't change `reports.status`, so the first design accepted every `POST` and
+  had the UI lock until the `analysis` SSE event; but the stream replays old events (an old
+  `done` unlocked the button at once) and a reload or second tab knew nothing, so each click
+  cost a quota unit and a full LLM run → enqueue such a job under a fixed per-resource arq job id
+  with `keep_result=0` and turn arq's refusal into a 409 (quota rolled back); a client waiting on
+  a replayed stream only takes events newer than the last id it saw before its request.
+
 ## Watch-list
 
 Risks for this project that haven't bitten yet:

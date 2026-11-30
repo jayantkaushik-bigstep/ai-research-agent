@@ -32,26 +32,33 @@ user's report, or a section of neither, is a 404.
 
 **Deletes are real.** `DELETE` removes the report's rows (sections, sources, claims, analyses,
 `kb_chunks`, chats and run events cascade) and the LangGraph checkpoint threads of the report and
-its chats. A report whose job is running right now (the worker holds its run lock) is a 409:
-deleting under a running graph would leave it writing checkpoints for a report that is gone.
+its chats. A report whose job is running right now (the worker holds its run lock), or one of
+whose chats is answering a question (RP-42), is a 409: deleting under a running graph would leave
+it writing checkpoints for a report that is gone.
 """
 
-import logging
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-from typing import Annotated, Any
+from contextlib import AsyncExitStack
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from redis.exceptions import RedisError
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, HTTPException, Request, Response
 
 from app import quota
 from app.agents.research import state as research
-from app.config import Settings
+from app.api.accept import (
+    CONFLICT,
+    NOT_FOUND,
+    UNAVAILABLE,
+    UserId,
+    app_settings,
+    enqueue,
+    locked_report,
+    transaction,
+)
+from app.api.routes_chat import answering
 from app.db.models import PipelineVersion, Report, ReportStatus, SectionStatus
-from app.db.repositories import reports, users
-from app.deps import LOCAL_USER_EMAIL, LOCAL_USER_ID, LOCAL_USER_PASSWORD_HASH, current_user_id
+from app.db.repositories import chats, reports, users
+from app.deps import LOCAL_USER_EMAIL, LOCAL_USER_ID, LOCAL_USER_PASSWORD_HASH
 from app.quota import ReportNotFound
 from app.schemas.reports import (
     Feedback,
@@ -66,16 +73,10 @@ from app.schemas.reports import (
     ReportSummary,
     SectionVersion,
 )
-from app.schemas.system import ErrorBody
 from app.worker.queue import RESUME_REPORT, START_REPORT
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["reports"])
 
-UserId = Annotated[uuid.UUID, Depends(current_user_id)]
-
-QUEUE_UNAVAILABLE = "The job queue is unavailable. Try again shortly."
 BUSY = "The report is busy with another change."
 WRONG_STATE = {
     "outline": "The report isn't waiting for an outline approval.",
@@ -83,31 +84,8 @@ WRONG_STATE = {
     "retry": "Only a failed report can be retried.",
 }
 
-_404 = {404: {"model": ErrorBody, "description": "Unknown report (or another user's)"}}
-_409 = {409: {"model": ErrorBody, "description": "The report is in the wrong state"}}
-_503 = {503: {"model": ErrorBody, "description": "The job queue is unavailable"}}
-# 429 is documented app-wide (QuotaErrorBody).
-
 
 # ---------------------------------------------------------------- helpers
-
-
-def _settings(request: Request) -> Settings:
-    return request.app.state.settings
-
-
-@asynccontextmanager
-async def _transaction(request: Request) -> AsyncIterator[AsyncSession]:
-    """One transaction: committed when the block ends, rolled back if it raises."""
-    async with request.app.state.sessionmaker() as session, session.begin():
-        yield session
-
-
-async def _locked(session: AsyncSession, user_id: uuid.UUID, report_id: uuid.UUID) -> Report:
-    report = await reports.lock_report(session, user_id, report_id)
-    if report is None:
-        raise ReportNotFound(report_id)
-    return report
 
 
 def _guard(report: Report, allowed: ReportStatus, action: str) -> None:
@@ -115,19 +93,10 @@ def _guard(report: Report, allowed: ReportStatus, action: str) -> None:
         raise HTTPException(409, WRONG_STATE[action])
 
 
-async def _enqueue(request: Request, function: str, *args: Any, job_id: str | None = None) -> None:
-    """Enqueue a worker job; a Redis failure is a 503 (the caller's transaction rolls back)."""
-    try:
-        await request.app.state.jobs.enqueue(function, *args, job_id=job_id)
-    except (RedisError, OSError, TimeoutError) as exc:
-        logger.warning("Job not enqueued function=%s (%s)", function, type(exc).__name__)
-        raise HTTPException(503, QUEUE_UNAVAILABLE) from None
-
-
 async def _resume(request: Request, report: Report, pause: str | None, value: Any = None) -> None:
     """Enqueue `resume_report` with a fresh idempotency key (RP-20)."""
     key = uuid.uuid4().hex
-    await _enqueue(
+    await enqueue(
         request,
         RESUME_REPORT,
         str(report.id),
@@ -185,11 +154,13 @@ def _outline_in(outline: Outline, planned: set[str]) -> dict[str, Any]:
 # ---------------------------------------------------------------- reports
 
 
-@router.post("/api/reports", status_code=201, response_model=ReportSummary, responses={**_503})
+@router.post(
+    "/api/reports", status_code=201, response_model=ReportSummary, responses={**UNAVAILABLE}
+)
 async def create_report(body: NewReport, request: Request, user_id: UserId) -> Report:
     """Start a report on a topic: counts against today's report quota, then queues the run."""
-    settings = _settings(request)
-    async with _transaction(request) as session:
+    settings = app_settings(request)
+    async with transaction(request) as session:
         if user_id == LOCAL_USER_ID:  # accounts are descoped: the built-in user's row
             await users.ensure_user(session, user_id, LOCAL_USER_EMAIL, LOCAL_USER_PASSWORD_HASH)
         await quota.consume(session, user_id, "reports", settings=settings)
@@ -198,7 +169,7 @@ async def create_report(body: NewReport, request: Request, user_id: UserId) -> R
             session, user_id, body.topic, PipelineVersion(settings.pipeline_version)
         )
         await reports.try_lock_run(session, report.id)  # held until commit (module docstring)
-        await _enqueue(request, START_REPORT, str(report.id), str(user_id))
+        await enqueue(request, START_REPORT, str(report.id), str(user_id))
     return report
 
 
@@ -209,7 +180,7 @@ async def list_reports(request: Request, user_id: UserId) -> list[Report]:
         return await reports.list_reports(session, user_id)
 
 
-@router.get("/api/reports/{report_id}", response_model=ReportDetail, responses={**_404})
+@router.get("/api/reports/{report_id}", response_model=ReportDetail, responses={**NOT_FOUND})
 async def get_report(report_id: uuid.UUID, request: Request, user_id: UserId) -> ReportDetail:
     """One report with its sections (current version, cited labels, claims) and sources."""
     async with request.app.state.sessionmaker() as session:
@@ -270,16 +241,24 @@ async def get_report(report_id: uuid.UUID, request: Request, user_id: UserId) ->
 
 
 @router.delete(
-    "/api/reports/{report_id}", status_code=204, response_class=Response, responses={**_404, **_409}
+    "/api/reports/{report_id}",
+    status_code=204,
+    response_class=Response,
+    responses={**NOT_FOUND, **CONFLICT},
 )
 async def delete_report(report_id: uuid.UUID, request: Request, user_id: UserId) -> Response:
     """Delete the report, everything stored under it and its checkpoint threads."""
-    async with _transaction(request) as session:
-        report = await _locked(session, user_id, report_id)
+    # The chats' answering locks are held until after the commit, like the run lock: no answer
+    # still running writes a checkpoint after its thread is deleted, and none starts meanwhile.
+    async with AsyncExitStack() as chat_locks, transaction(request) as session:
+        report = await locked_report(session, user_id, report_id)
         # Held until commit, so no job starts driving the graph while it's being deleted.
         if not await reports.try_lock_run(session, report.id):
             raise HTTPException(409, BUSY)
-        threads = [report.thread_id, *await reports.chat_thread_ids(session, user_id, report.id)]
+        threads = [report.thread_id]
+        for chat in await chats.report_chats(session, user_id, report.id):
+            await chat_locks.enter_async_context(answering(request, chat.id))
+            threads.append(chat.thread_id)
         await reports.delete_report(session, user_id, report.id)
         # Before the commit: if this fails, the rows are kept and the delete can be retried.
         for thread_id in threads:
@@ -290,7 +269,7 @@ async def delete_report(report_id: uuid.UUID, request: Request, user_id: UserId)
 @router.get(
     "/api/reports/{report_id}/sections/{section_id}/versions",
     response_model=list[SectionVersion],
-    responses={**_404},
+    responses={**NOT_FOUND},
 )
 async def section_versions(
     report_id: uuid.UUID, section_id: uuid.UUID, request: Request, user_id: UserId
@@ -310,21 +289,21 @@ async def section_versions(
     "/api/reports/{report_id}/outline",
     status_code=202,
     response_class=Response,
-    responses={**_404, **_409, **_503},
+    responses={**NOT_FOUND, **CONFLICT, **UNAVAILABLE},
 )
 async def approve_outline(
     report_id: uuid.UUID, body: Outline, request: Request, user_id: UserId
 ) -> Response:
     """Approve the outline, as edited; research starts on it."""
-    async with _transaction(request) as session:
-        report = await _locked(session, user_id, report_id)
+    async with transaction(request) as session:
+        report = await locked_report(session, user_id, report_id)
         _guard(report, ReportStatus.awaiting_outline, "outline")
         planned = (await _paused_values(request, report)).get("outline")
         planned_ids = (
             {s.id for s in planned.sections} if isinstance(planned, research.Outline) else set()
         )
         value = _outline_in(body, planned_ids)
-        await quota.check_llm_budget(session, settings=_settings(request))
+        await quota.check_llm_budget(session, settings=app_settings(request))
         await reports.set_status(session, user_id, report.id, ReportStatus.researching)
         await _resume(request, report, "outline", value)
     return Response(status_code=202)
@@ -334,16 +313,16 @@ async def approve_outline(
     "/api/reports/{report_id}/feedback",
     status_code=202,
     response_class=Response,
-    responses={**_404, **_409, **_503},
+    responses={**NOT_FOUND, **CONFLICT, **UNAVAILABLE},
 )
 async def send_feedback(
     report_id: uuid.UUID, body: Feedback, request: Request, user_id: UserId
 ) -> Response:
     """A change request for one section, or for the whole report (the worker's router picks the
     sections, or asks a question). Counts one of the report's feedback rounds."""
-    settings = _settings(request)
-    async with _transaction(request) as session:
-        report = await _locked(session, user_id, report_id)
+    settings = app_settings(request)
+    async with transaction(request) as session:
+        report = await locked_report(session, user_id, report_id)
         _guard(report, ReportStatus.awaiting_feedback, "feedback")
         if body.section_id is not None and not await reports.set_section_status(
             session, user_id, report.id, body.section_id, SectionStatus.drafting
@@ -363,13 +342,13 @@ async def send_feedback(
     "/api/reports/{report_id}/finalize",
     status_code=202,
     response_class=Response,
-    responses={**_404, **_409, **_503},
+    responses={**NOT_FOUND, **CONFLICT, **UNAVAILABLE},
 )
 async def finalize_report(report_id: uuid.UUID, request: Request, user_id: UserId) -> Response:
     """Finish the report. It stays `awaiting_feedback` until the run ends and sets `done`
     (RP-20, RP-29)."""
-    async with _transaction(request) as session:
-        report = await _locked(session, user_id, report_id)
+    async with transaction(request) as session:
+        report = await locked_report(session, user_id, report_id)
         _guard(report, ReportStatus.awaiting_feedback, "feedback")
         await _resume(request, report, "feedback", {"action": "done"})
     return Response(status_code=202)
@@ -379,15 +358,15 @@ async def finalize_report(report_id: uuid.UUID, request: Request, user_id: UserI
     "/api/reports/{report_id}/retry",
     status_code=202,
     response_class=Response,
-    responses={**_404, **_409, **_503},
+    responses={**NOT_FOUND, **CONFLICT, **UNAVAILABLE},
 )
 async def retry_report(report_id: uuid.UUID, request: Request, user_id: UserId) -> Response:
     """Carry a failed run on from its last checkpoint. The report stays `failed` until the
     worker picks the job up (it only retries a failed report) and sets the running status."""
-    async with _transaction(request) as session:
-        report = await _locked(session, user_id, report_id)
+    async with transaction(request) as session:
+        report = await locked_report(session, user_id, report_id)
         _guard(report, ReportStatus.failed, "retry")
-        await quota.check_llm_budget(session, settings=_settings(request))
+        await quota.check_llm_budget(session, settings=app_settings(request))
         await _resume(request, report, None)
     return Response(status_code=202)
 
@@ -400,6 +379,6 @@ async def get_quota(request: Request, user_id: UserId) -> Quota:
     """Today's report quota (the dashboard shows what's left and when it resets)."""
     async with request.app.state.sessionmaker() as session:
         used, cap, reset_at = await quota.reports_today(
-            session, user_id, settings=_settings(request)
+            session, user_id, settings=app_settings(request)
         )
     return Quota(reports_used=used, reports_per_day=cap, reset_at=reset_at)

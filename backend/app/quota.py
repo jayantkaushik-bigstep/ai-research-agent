@@ -3,8 +3,9 @@
 Checked **before** work is enqueued, so abuse is refused up front instead of failing halfway
 (`.claude/rules/security.md`, "Quotas before work"). Days are UTC.
 
-- `consume(session, user_id, "reports" | "chat_msgs")`: atomically counts one use against
-  `REPORTS_PER_DAY` / `CHAT_MSGS_PER_DAY`; raises `QuotaExceeded` (reset at next UTC midnight).
+- `consume(session, user_id, "reports" | "chat_msgs" | "analyses")`: atomically counts one use
+  against `REPORTS_PER_DAY` / `CHAT_MSGS_PER_DAY` / `ANALYSES_PER_DAY`; raises `QuotaExceeded`
+  (reset at next UTC midnight).
 - `consume_feedback_round(session, user_id, report_id)`: counts one feedback round against
   `FEEDBACK_PER_REPORT`; raises `QuotaExceeded` (no reset) or `ReportNotFound` (also for another
   user's report, so its existence isn't revealed).
@@ -29,11 +30,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings, get_settings
 from app.db.repositories import usage
 
-QuotaKind = Literal["reports", "chat_msgs", "feedback", "llm_budget"]
+DailyKind = Literal["reports", "chat_msgs", "analyses"]
+QuotaKind = Literal["reports", "chat_msgs", "analyses", "feedback", "llm_budget"]
 
 _MESSAGES: dict[str, str] = {
     "reports": "Daily report limit reached",
     "chat_msgs": "Daily chat message limit reached",
+    "analyses": "Daily analysis limit reached",
     "feedback": "Feedback limit for this report reached",
     "llm_budget": "The service has reached today's usage budget",
 }
@@ -76,7 +79,7 @@ def next_reset(now: datetime | None = None) -> datetime:
 async def consume(
     session: AsyncSession,
     user_id: uuid.UUID,
-    kind: Literal["reports", "chat_msgs"],
+    kind: DailyKind,
     *,
     settings: Settings | None = None,
     now: datetime | None = None,
@@ -84,7 +87,11 @@ async def consume(
     """Count one use for today. Returns the new count; raises QuotaExceeded at the cap."""
     s = settings or get_settings()
     now = _now(now)  # one clock reading, so the day and the reset time can't disagree
-    cap = s.reports_per_day if kind == "reports" else s.chat_msgs_per_day
+    cap = {
+        "reports": s.reports_per_day,
+        "chat_msgs": s.chat_msgs_per_day,
+        "analyses": s.analyses_per_day,
+    }[kind]
     used = await usage.increment_daily_capped(session, user_id, utc_day(now), kind, cap)
     if used is None:
         raise QuotaExceeded(kind, cap, next_reset(now))

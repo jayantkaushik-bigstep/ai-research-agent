@@ -11,34 +11,28 @@ Covered:
 - list and detail: own reports only, newest first; sections in order with cited labels, claims of
   the current version and labelled sources only; outline / clarification from the checkpoint
 - delete: rows, `kb_chunks`, run events and the report's and its chats' checkpoint threads go;
-  others stay; a running job → 409
+  others stay; a running job or a chat answering a question → 409
 - outline / feedback / finalize / retry: accepted (202) with the busy status set in the same
   transaction and a fresh resume key; wrong state → 409 with nothing enqueued; a repeated
   approval (also concurrent) → one job only; feedback quota per report → 429 (`reset_at` null)
 - section versions oldest first; unknown or foreign report or section → 404 on every endpoint
+  (the analysis endpoints of RP-37 included; their own tests are in `test_analysis.py`)
 - `GET /api/quota`
 """
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import httpx
 import pytest
 from arq.connections import ArqRedis
 from arq.jobs import Job, JobStatus
-from fastapi import FastAPI
 from langgraph.checkpoint.base import empty_checkpoint
 from redis.asyncio import Redis
-from redis.exceptions import ConnectionError as RedisConnectionError
-from sqlalchemy import Engine, delete, func, insert, select, text, update
+from sqlalchemy import Engine, func, insert, select, text, update
 
 from app.agents.research import state as research
-from app.config import Settings
 from app.db.models import (
     ChatSession,
     Claim,
@@ -57,96 +51,11 @@ from app.db.models import (
 )
 from app.db.repositories import reports as reports_repo
 from app.deps import LOCAL_USER_EMAIL, LOCAL_USER_ID
-from app.main import create_app
 from app.quota import next_reset
-from app.worker.queue import RESUME_REPORT, START_REPORT, ArqJobQueue
+from app.worker.main import FUNCTIONS
+from app.worker.queue import RESUME_REPORT, RUN_ANALYSIS, START_REPORT, ArqJobQueue
+from tests.api.conftest import FEEDBACK_PER_REPORT, REPORTS_PER_DAY, Api, _api, _settings
 from tests.db.factories import add_report, add_section, add_source, add_user
-
-REPORTS_PER_DAY = 2
-FEEDBACK_PER_REPORT = 1
-
-
-# ------------------------------------------------------------------------------------ fixtures
-
-
-@dataclass
-class FakeQueue:
-    """Records enqueued jobs. `fail` makes the next enqueues raise like a Redis outage;
-    `before` runs first (while the request's transaction is still open)."""
-
-    jobs: list[tuple[str, tuple[Any, ...], str | None]] = field(default_factory=list)
-    fail: bool = False
-    before: Callable[[str, tuple[Any, ...]], Awaitable[None]] | None = None
-
-    async def enqueue(self, function: str, *args: Any, job_id: str | None = None) -> None:
-        if self.before is not None:
-            await self.before(function, args)
-        if self.fail:
-            raise RedisConnectionError("refused")
-        self.jobs.append((function, args, job_id))
-
-
-def _settings(database_url: str, redis_url: str, **overrides: Any) -> Settings:
-    """Every value the API reads, given explicitly (never a developer's `.env`)."""
-    values: dict[str, Any] = {
-        "env": "test",
-        "database_url": database_url,
-        "redis_url": redis_url,
-        "pipeline_version": "v2",
-        "reports_per_day": REPORTS_PER_DAY,
-        "feedback_per_report": FEEDBACK_PER_REPORT,
-        "llm_calls_per_day": None,
-    }
-    return Settings(_env_file=None, **(values | overrides))
-
-
-@dataclass
-class Api:
-    client: httpx.AsyncClient
-    app: FastAPI
-    queue: FakeQueue
-
-
-@asynccontextmanager
-async def _api(settings: Settings) -> AsyncIterator[Api]:
-    app = create_app(settings)
-    async with app.router.lifespan_context(app):
-        queue = FakeQueue()
-        app.state.jobs = queue
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            yield Api(client, app, queue)
-
-
-@pytest.fixture
-def cleanup(engine: Engine) -> Iterator[None]:
-    """Removes the local user (and by cascade everything it owns) after the test."""
-    yield
-    with engine.begin() as conn:
-        conn.execute(delete(User).where(User.id == LOCAL_USER_ID))
-
-
-@pytest.fixture
-async def api(
-    engine: Engine, database_url: str, redis_url: str, cleanup: None
-) -> AsyncIterator[Api]:
-    async with _api(_settings(database_url, redis_url)) as a:
-        yield a
-
-
-@pytest.fixture
-def local_user(engine: Engine, cleanup: None) -> uuid.UUID:
-    with engine.begin() as conn:
-        return add_user(conn, user_id=LOCAL_USER_ID)
-
-
-@pytest.fixture
-def other_user(engine: Engine) -> Iterator[uuid.UUID]:
-    with engine.begin() as conn:
-        user_id = add_user(conn)
-    yield user_id
-    with engine.begin() as conn:
-        conn.execute(delete(User).where(User.id == user_id))
 
 
 def _report(engine: Engine, user_id: uuid.UUID, status: ReportStatus, **kw: Any) -> uuid.UUID:
@@ -286,6 +195,7 @@ async def test_over_the_daily_quota_is_429_with_reset_at(api: Api, engine: Engin
         ("outline", ReportStatus.awaiting_outline, _outline(None)),
         ("feedback", ReportStatus.awaiting_feedback, {"message": "More"}),
         ("retry", ReportStatus.failed, None),
+        ("analysis", ReportStatus.done, None),
     ],
 )
 async def test_llm_budget_used_up_is_429_and_gives_everything_back(
@@ -305,6 +215,11 @@ async def test_llm_budget_used_up_is_429_and_gives_everything_back(
         if status is not None:
             add_user(conn, user_id=LOCAL_USER_ID)
             report_id = add_report(conn, LOCAL_USER_ID, status=status)
+            section_id = add_section(conn, report_id, content="Written. [1]")
+            # completed, so the analysis gets past its own check to the quotas
+            conn.execute(
+                update(Section).where(Section.id == section_id).values(status=SectionStatus.ready)
+            )
     url = "/api/reports" if status is None else f"/api/reports/{report_id}/{action}"
     async with _api(_settings(database_url, redis_url, llm_calls_per_day=5)) as api:
         response = await api.client.post(url, json=body)
@@ -313,6 +228,8 @@ async def test_llm_budget_used_up_is_429_and_gives_everything_back(
     assert response.json()["error"] == "The service has reached today's usage budget"
     assert api.queue.jobs == []
     assert _reports_used(engine) == 0
+    with engine.connect() as conn:
+        assert not conn.scalar(select(Usage.analyses).where(Usage.user_id == LOCAL_USER_ID))
     if status is not None:
         row = _row(engine, Report, Report.id == report_id)
         assert (row.status, row.feedback_rounds) == (status, 0)
@@ -562,6 +479,8 @@ def _endpoints(report_id: uuid.UUID, section_id: uuid.UUID) -> list[tuple[str, s
         ("POST", f"{base}/feedback", {"message": "More detail"}),
         ("POST", f"{base}/finalize", None),
         ("POST", f"{base}/retry", None),
+        ("POST", f"{base}/analysis", None),
+        ("GET", f"{base}/analysis", None),
     ]
 
 
@@ -615,11 +534,11 @@ async def test_delete_removes_rows_chunks_and_checkpoint_threads(
                 )
             )
             conn.execute(insert(RunEvent).values(report_id=r["id"], type="status", payload={}))
-        conn.execute(
-            insert(ChatSession).values(
-                report_id=report["id"], user_id=local_user, thread_id=chat_thread
-            )
-        )
+        chat_id = conn.execute(
+            insert(ChatSession)
+            .values(report_id=report["id"], user_id=local_user, thread_id=chat_thread)
+            .returning(ChatSession.id)
+        ).scalar_one()
     threads = [_thread(engine, report["id"]), chat_thread, _thread(engine, kept["id"])]
     for thread in threads:
         await _save_checkpoint(api, thread, {"clarification": None})
@@ -638,18 +557,40 @@ async def test_delete_removes_rows_chunks_and_checkpoint_threads(
     assert await _checkpoint_rows(engine, threads[1]) == 0
     assert await _checkpoint_rows(engine, threads[2]) > 0  # another report's thread is kept
     await api.app.state.checkpointer.adelete_thread(threads[2])
+    # The chat's answering lock, held until the commit, was released.
+    assert await api.app.state.redis.exists(f"chat:{chat_id}:answering") == 0
 
 
-async def test_delete_while_a_job_runs_the_report_is_409(
-    api: Api, engine: Engine, local_user: uuid.UUID
+@pytest.mark.parametrize("busy", ["run", "chat"])
+async def test_delete_while_a_job_runs_or_a_chat_answers_is_409(
+    api: Api, engine: Engine, local_user: uuid.UUID, busy: str
 ) -> None:
-    report_id = _report(engine, local_user, ReportStatus.researching)
+    report_id = _report(engine, local_user, ReportStatus.done)
+    with engine.begin() as conn:
+        chat_id = conn.execute(
+            insert(ChatSession)
+            .values(report_id=report_id, user_id=local_user, thread_id=uuid.uuid4().hex)
+            .returning(ChatSession.id)
+        ).scalar_one()
+    lock = f"chat:{chat_id}:answering"
+    redis = api.app.state.redis
     async with api.app.state.sessionmaker() as worker, worker.begin():
-        assert await reports_repo.try_lock_run(worker, report_id)  # the worker's run lock
+        if busy == "run":
+            assert await reports_repo.try_lock_run(worker, report_id)  # the worker's run lock
+        else:
+            await redis.set(lock, "a-question-being-answered", ex=60)  # the chat API's lock
         response = await api.client.delete(f"/api/reports/{report_id}")
+    if busy == "chat":
+        assert await redis.get(lock) == b"a-question-being-answered"  # not released by delete
+        await redis.delete(lock)
     assert response.status_code == 409
-    assert response.json()["error"] == "The report is busy with another change."
+    assert response.json()["error"] == (
+        "The report is busy with another change."
+        if busy == "run"
+        else "This chat is still answering the previous question."
+    )
     assert _row(engine, Report, Report.id == report_id) is not None
+    assert _row(engine, ChatSession, ChatSession.id == chat_id) is not None
 
 
 # --------------------------------------------------------------------------------- outline
@@ -949,13 +890,21 @@ async def test_arq_queue_enqueues_by_name_with_the_args(redis_url: str) -> None:
     arq = ArqRedis(connection_pool=redis.connection_pool, default_queue_name=queue_name)
     queue = ArqJobQueue(arq)
     try:
-        for _ in range(2):  # the same job id twice: queued once
+        accepted = [  # the same job id twice: queued once, the second is reported refused
             await queue.enqueue(RESUME_REPORT, "r", "u", "k", None, None, job_id=job_id)
+            for _ in range(2)
+        ]
+        assert accepted == [True, False]
         jobs = await arq.queued_jobs(queue_name=queue_name)
         assert [(j.function, j.args) for j in jobs] == [
             (RESUME_REPORT, ("r", "u", "k", None, None))
         ]
         assert await Job(job_id, arq, _queue_name=queue_name).status() == JobStatus.queued
+        # The names the API enqueues are the worker's function names, and the analysis job
+        # keeps no result, so its fixed per-report id is free again once it ends (RP-37).
+        functions = {getattr(f, "name", getattr(f, "__name__", None)): f for f in FUNCTIONS}
+        assert {START_REPORT, RESUME_REPORT, RUN_ANALYSIS} <= set(functions)
+        assert functions[RUN_ANALYSIS].keep_result_s == 0
     finally:
         keys = [k async for k in redis.scan_iter(f"*{queue_name}*")]
         keys += [k async for k in redis.scan_iter(f"*{job_id}*")]
