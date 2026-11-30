@@ -18,5 +18,6 @@ beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => {
   cleanup();
   server.resetHandlers();
+  server.events.removeAllListeners(); // tests that record requests subscribe per test
 });
 afterAll(() => server.close());
