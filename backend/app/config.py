@@ -93,6 +93,9 @@ class Settings(BaseSettings):
     reports_per_day: int = Field(default=3, gt=0)
     chat_msgs_per_day: int = Field(default=50, gt=0)
     feedback_per_report: int = Field(default=10, gt=0)
+    # Global daily budget of LLM calls across all users; empty = no limit. New jobs are refused
+    # once it's spent, instead of failing halfway (plan: "Abuse and cost").
+    llm_calls_per_day: int | None = Field(default=None, gt=0)
     chat_min_score: float | None = Field(default=None, ge=0.0, le=1.0)
 
     @model_validator(mode="after")

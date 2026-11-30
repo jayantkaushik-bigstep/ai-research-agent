@@ -9,6 +9,7 @@ import logging
 import subprocess
 import sys
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.config import Settings
 from app.logs import JsonFormatter
 from app.main import create_app
+from app.quota import QuotaExceeded, ReportNotFound, next_reset
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 CLOSED_PORT = 1  # nothing listens here: connections are refused at once
@@ -45,6 +47,15 @@ def _boom_app() -> FastAPI:
     @app.get("/items/{item_id}")
     async def item(item_id: int) -> dict[str, int]:
         return {"item_id": item_id}
+
+    @app.get("/reports/{report_id}/missing")
+    async def missing(report_id: str) -> None:
+        raise ReportNotFound(report_id)
+
+    @app.get("/quota/{kind}")
+    async def over_quota(kind: str) -> None:
+        reset = next_reset() if kind == "reports" else None
+        raise QuotaExceeded(kind, 3, reset)  # type: ignore[arg-type]
 
     return app
 
@@ -149,3 +160,33 @@ def test_export_openapi_writes_the_schema(tmp_path: Path) -> None:
     schema = json.loads(out.read_text())
     assert {"/api/health", "/api/ready"} <= set(schema["paths"])
     assert "ErrorBody" in schema["components"]["schemas"]
+
+
+def test_quota_exceeded_is_429_with_reset_at_and_retry_after() -> None:
+    client = TestClient(_boom_app())
+    before = next_reset()
+    daily = client.get("/quota/reports", headers={"X-Request-ID": "req-quota-1"})
+    assert daily.status_code == 429
+    body = daily.json()
+    assert body["error"] == "Daily report limit reached"
+    assert body["request_id"] == "req-quota-1"
+    reset_at = datetime.fromisoformat(body["reset_at"])
+    assert reset_at in {before, next_reset()}  # either side of a UTC midnight
+    retry_after = int(daily.headers["retry-after"])
+    assert 1 <= retry_after <= 86_400
+
+    per_report = client.get("/quota/feedback")
+    assert per_report.status_code == 429
+    assert per_report.json()["reset_at"] is None
+    assert "retry-after" not in per_report.headers
+
+
+def test_report_not_found_is_a_plain_404() -> None:
+    response = TestClient(_boom_app()).get("/reports/abc/missing")
+    assert response.status_code == 404
+    assert response.json()["error"] == "Not found"
+
+
+def test_openapi_documents_the_quota_error_body() -> None:
+    schema = create_app().openapi()
+    assert "reset_at" in schema["components"]["schemas"]["QuotaErrorBody"]["properties"]

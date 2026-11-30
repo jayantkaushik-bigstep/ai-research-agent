@@ -157,6 +157,9 @@ def test_usage_counters_cannot_go_negative(conn: Connection) -> None:
     user = add_user(conn)
     with pytest.raises(IntegrityError), conn.begin_nested():
         conn.execute(insert(Usage).values(user_id=user, day=func.current_date(), reports=-1))
+    report = add_report(conn, user)
+    with pytest.raises(IntegrityError), conn.begin_nested():
+        conn.execute(update(Report).where(Report.id == report).values(feedback_rounds=-1))
 
 
 @pytest.mark.parametrize(

@@ -116,7 +116,10 @@ class User(Base):
 
 class Report(Base):
     __tablename__ = "reports"
-    __table_args__ = (Index("ix_reports_user_id_created_at", "user_id", text("created_at DESC")),)
+    __table_args__ = (
+        Index("ix_reports_user_id_created_at", "user_id", text("created_at DESC")),
+        CheckConstraint("feedback_rounds >= 0", name="feedback_rounds_non_negative"),
+    )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     user_id: Mapped[uuid.UUID] = _fk("users.id")
@@ -131,6 +134,8 @@ class Report(Base):
         _enum(PipelineVersion, "pipeline_version"), nullable=False
     )
     kb_ingested: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
+    # Feedback rounds used on this report, capped by FEEDBACK_PER_REPORT (RP-18).
+    feedback_rounds: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = mapped_column(
@@ -304,6 +309,8 @@ class Usage(Base):
             "reports >= 0 AND chat_msgs >= 0 AND feedback >= 0 AND llm_calls >= 0",
             name="counters_non_negative",
         ),
+        # The global LLM budget sums one day across all users (RP-18).
+        Index("ix_usage_day", "day"),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(
