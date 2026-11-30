@@ -3,10 +3,14 @@
 The migrated `engine` fixture lives in tests/conftest.py, so API tests can use it too.
 """
 
-from collections.abc import Iterator
+import uuid
+from collections.abc import AsyncIterator, Iterator
 
 import pytest
-from sqlalchemy import Connection, Engine
+from sqlalchemy import Connection, Engine, delete, insert
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.db.models import User
 
 
 @pytest.fixture
@@ -16,3 +20,27 @@ def conn(engine: Engine) -> Iterator[Connection]:
         transaction = connection.begin()
         yield connection
         transaction.rollback()
+
+
+@pytest.fixture
+async def sessions(engine: Engine, database_url: str) -> AsyncIterator[async_sessionmaker]:
+    """Async sessions on the migrated test database (`engine` runs the migrations)."""
+    async_engine = create_async_engine(database_url)
+    yield async_sessionmaker(async_engine, expire_on_commit=False)
+    await async_engine.dispose()
+
+
+@pytest.fixture
+async def user(sessions: async_sessionmaker) -> AsyncIterator[uuid.UUID]:
+    """A committed user, removed (with everything it owns, by cascade) afterwards."""
+    async with sessions() as s:
+        user_id = await s.scalar(
+            insert(User)
+            .values(email=f"user-{uuid.uuid4().hex[:8]}@example.test", password_hash="x")
+            .returning(User.id)
+        )
+        await s.commit()
+    yield user_id
+    async with sessions() as s:
+        await s.execute(delete(User).where(User.id == user_id))
+        await s.commit()
