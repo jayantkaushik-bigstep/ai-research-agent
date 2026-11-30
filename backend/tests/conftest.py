@@ -1,0 +1,41 @@
+"""Fixtures for every backend test."""
+
+import os
+
+import pytest
+
+from app.config import Settings
+
+# LangChain reads these straight from the environment, so a developer's shell could otherwise
+# send test traces to LangSmith (testing rules: LangSmith is mocked, tests are hermetic).
+_TRACING_ENV = (
+    "LANGSMITH_TRACING",
+    "LANGSMITH_TRACING_V2",
+    "LANGCHAIN_TRACING_V2",
+    "LANGSMITH_API_KEY",
+    "LANGCHAIN_API_KEY",
+    "LANGSMITH_ENDPOINT",
+    "LANGCHAIN_ENDPOINT",
+)
+
+
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove real settings (keys, provider choices) and tracing switches from the environment
+    for every test, so no test depends on a developer's shell or reaches a live service."""
+    for field in Settings.model_fields:
+        monkeypatch.delenv(field.upper(), raising=False)
+    for name in _TRACING_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("LANGSMITH_TRACING", "false")
+
+
+@pytest.fixture(scope="session")
+def redis_url() -> str:
+    """The throwaway test Redis (`make test-deps`). Tests use random key prefixes only."""
+    url = os.environ.get("TEST_REDIS_URL")
+    if not url:
+        pytest.fail(
+            "TEST_REDIS_URL is not set. Run `make test-deps`, then `make test`.", pytrace=False
+        )
+    return url

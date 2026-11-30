@@ -5,9 +5,16 @@ description = "ResearchPilot backend: FastAPI API, LangGraph agents and arq work
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic>=1.20.1",
+    "groq>=1.7.0",
+    "httpx>=0.29.0",
+    "langchain-core>=1.8.5",
+    "langchain-google-genai>=4.5.3",
+    "langchain-groq>=1.2.1",
+    "langchain-ollama>=1.2.0",
     "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.9",
     "pydantic-settings>=2.16.3",
+    "redis>=8.2.0",
     "sqlalchemy[asyncio]>=2.1.9",
 ]
 
@@ -17,6 +24,7 @@ dev = [
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
+    "respx>=0.23.1",
     "ruff>=0.17.6",
 ]
 
@@ -55,7 +63,8 @@ asyncio_default_fixture_loop_scope = "function"
 addopts = "-ra --strict-markers"
 
 # ------------------------------------------------------- import-linter
-# Boundary rules from CLAUDE.md and the plan ("Affected Apps / Libs").
+# Boundary rules from CLAUDE.md and the plan ("Affected Apps / Libs"). The vendor-SDK rule
+# lives in tests/test_boundaries.py, because it must cover every package except app.providers.
 [tool.importlinter]
 root_package = "app"
 

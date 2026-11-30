@@ -38,8 +38,8 @@ lint: ## Ruff lint + format check, and import boundary contracts
 format: ## Format and auto-fix lint issues in the backend
 	cd $(BACKEND) && uv run ruff format . && uv run ruff check --fix .
 
-test: ## Run the backend test suite (DB tests need `make test-db` first)
-	cd $(BACKEND) && TEST_DATABASE_URL=$(TEST_DATABASE_URL) uv run pytest
+test: ## Run the backend test suite (needs `make test-deps` first)
+	cd $(BACKEND) && TEST_DATABASE_URL=$(TEST_DATABASE_URL) TEST_REDIS_URL=$(TEST_REDIS_URL) uv run pytest
 
 test-db: ## Start the throwaway test database (Postgres 16 + pgvector) on TEST_DB_PORT
 	@docker start $(TEST_DB_CONTAINER) >/dev/null 2>&1 || docker run -d --name $(TEST_DB_CONTAINER) \
@@ -52,3 +52,21 @@ test-db-down: ## Remove the test database container
 	docker rm -f $(TEST_DB_CONTAINER)
 
 check: lint test ## Everything CI runs for the backend
+
+# Throwaway Redis for the rate-limiter tests (RP-5). Tests only touch random-prefixed keys.
+TEST_REDIS_CONTAINER := researchpilot-test-redis
+TEST_REDIS_PORT ?= 56379
+TEST_REDIS_URL ?= redis://127.0.0.1:$(TEST_REDIS_PORT)/0
+
+.PHONY: test-redis test-redis-down test-deps
+
+test-redis: ## Start the throwaway test Redis on TEST_REDIS_PORT
+	@docker start $(TEST_REDIS_CONTAINER) >/dev/null 2>&1 || docker run -d --name $(TEST_REDIS_CONTAINER) \
+		-p 127.0.0.1:$(TEST_REDIS_PORT):6379 redis:7
+	@until docker exec $(TEST_REDIS_CONTAINER) redis-cli ping >/dev/null 2>&1; do sleep 1; done
+	@echo "Test Redis ready on 127.0.0.1:$(TEST_REDIS_PORT)"
+
+test-redis-down: ## Remove the test Redis container
+	docker rm -f $(TEST_REDIS_CONTAINER)
+
+test-deps: test-db test-redis ## Start everything the tests need (test Postgres + Redis)
