@@ -31,6 +31,7 @@ test("opens the report's stream and applies typed events in order", () => {
     completed: 2,
     total: 5,
     error: null,
+    analysis: null,
     lastEventId: 3,
   });
 
@@ -45,6 +46,15 @@ test("opens the report's stream and applies typed events in order", () => {
   expect(result.current.connection).toBe("open");
   source.emit("status", { status: "researching" }, 6);
   expect(result.current.run).toMatchObject({ status: "researching", error: null });
+
+  // Analysis outcomes (RP-37) are kept with their event id and leave the report status alone.
+  source.emit("analysis", { status: "failed", message: "The analysis could not be completed." }, 7);
+  expect(result.current.run).toMatchObject({
+    status: "researching",
+    analysis: { eventId: 7, status: "failed", message: "The analysis could not be completed." },
+  });
+  source.emit("analysis", { status: "done", analysis_id: "an-2" }, 8);
+  expect(result.current.run.analysis).toEqual({ eventId: 8, status: "done", analysisId: "an-2" });
 });
 
 describe("after a dropped connection", () => {
@@ -146,6 +156,18 @@ describe("closing the stream", () => {
     vi.advanceTimersByTime(60_000);
     expect(FakeEventSource.instances).toHaveLength(1);
   });
+
+  test("keeps it open after done when asked, for later analysis events", () => {
+    const { result } = renderHook(() => useRunEvents("r1", { closeWhenDone: false }));
+    const source = FakeEventSource.latest();
+    source.open();
+    source.emit("status", { status: "done" }, 1);
+    source.emit("analysis", { status: "done", analysis_id: "an-1" }, 2);
+
+    expect(source.readyState).toBe(FakeEventSource.OPEN);
+    expect(result.current.connection).toBe("open");
+    expect(result.current.run.analysis).toEqual({ eventId: 2, status: "done", analysisId: "an-1" });
+  });
 });
 
 test.each([
@@ -157,6 +179,9 @@ test.each([
   ["a negative count", "progress", { stage: "researching", completed: -1, total: 2 }, 2],
   ["a fractional count", "progress", { stage: "researching", completed: 0.5, total: 2 }, 2],
   ["a failure without a message", "failure", { detail: "x" }, 2],
+  ["an analysis without its id", "analysis", { status: "done" }, 2],
+  ["a failed analysis without a message", "analysis", { status: "failed" }, 2],
+  ["an unknown analysis status", "analysis", { status: "running" }, 2],
   // Also reaches EventSource.onerror, which must not take it for a dropped connection.
   ["a server event named error", "error", { message: "x" }, 2],
   ["a missing event id", "status", { status: "researching" }, ""],

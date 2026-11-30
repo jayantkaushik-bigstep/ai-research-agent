@@ -7,15 +7,16 @@ import { useMemo, useState } from "react";
 import { useParams } from "react-router";
 
 import { ACTIVE_POLL_MS, revisingSectionIds, useGetReportQuery } from "../api/reports";
+import { AnalysisPanel } from "../components/AnalysisPanel";
 import { ChatWindow } from "../components/ChatWindow";
 import { FeedbackBox, FinalizeButton } from "../components/FeedbackBox";
 import { ReferenceList } from "../components/ReferenceList";
 import { SectionView } from "../components/SectionView";
 
 /**
- * A research report: sections in outline order, the cited sources, then chat about it. While it
- * waits for feedback, each section takes a change request, the whole report takes one, and it
- * can be finalized.
+ * A research report: sections in outline order, the cited sources, its analysis, then chat
+ * about it. While it waits for feedback, each section takes a change request, the whole report
+ * takes one, and it can be finalized.
  */
 export function Report() {
   const { reportId = "" } = useParams();
@@ -69,6 +70,8 @@ export function Report() {
   // Feedback is open while the report waits for it, and shown (locked) while a revision runs.
   const reviewing = report.status === "awaiting_feedback" || report.status === "revising";
   const locked = report.status !== "awaiting_feedback" || waitingFor !== null;
+  // Sections are written and not being changed: analysis and chat can read them.
+  const settled = report.status === "awaiting_feedback" || report.status === "done";
   const accept = (kind: "feedback" | "finalize") => () =>
     setAccepted({ reportId: report.id, kind, updatedAt: report.updated_at });
   let reviewStatus = "Request a change to one section or to the whole report, or finalize it.";
@@ -132,10 +135,18 @@ export function Report() {
         />
       ))}
       <ReferenceList sources={report.sources} />
-      {/* Chat needs the finished sections to ingest (RP-43). */}
-      {(report.status === "awaiting_feedback" || report.status === "done") && (
-        <ChatWindow reportId={report.id} />
+      {/* Analysis (RP-38) and chat (RP-43) need the finished sections. */}
+      {settled && (
+        <AnalysisPanel
+          // Fresh state per report, so a pending run never carries over to another one.
+          key={`analysis-${report.id}`}
+          reportId={report.id}
+          reportUpdatedAt={report.updated_at}
+          sections={sections}
+          sources={report.sources}
+        />
       )}
+      {settled && <ChatWindow reportId={report.id} />}
     </>
   );
 }

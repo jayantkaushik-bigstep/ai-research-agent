@@ -17,6 +17,7 @@ import {
   remarkDropDefinitions,
   visuallyHidden,
 } from "./markdown";
+import { sectionTargetId } from "./reportRefs";
 import { VersionDrawer } from "./VersionDrawer";
 
 const STATUS_NOTES: Partial<Record<ReportSection["status"], string>> = {
@@ -50,7 +51,7 @@ export function SectionView({
   const [requestOpen, setRequestOpen] = useState(false);
   const requestButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const titleId = `section-${section.id}-title`;
+  const titleId = sectionTargetId(section.id);
   // One row per (sentence, source), so a sentence citing two sources can appear twice.
   const unverified = [
     ...new Set(
