@@ -33,6 +33,13 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
   removed → test a duplicate in a state where the guard alone would accept it (a second feedback
   answer while the report is paused at feedback again), and check that the test fails with the
   key check disabled.
+- **Replayed stream event taken as a new job's outcome** (near-miss, RP-38 review) — the report
+  event stream replays its whole history, and the analysis API keeps no "running" state, so an old
+  `analysis` event (a past failure, or the analysis already shown) could end the wait for a run
+  just started → a client waiting on a job records the last event id at the click and accepts
+  only newer events, ignores a `done` for the result already shown, and enables the action only
+  once the stream has replayed; tests replay each kind of old event after the click and fail when
+  a guard is removed.
 
 - **Client-chosen ids reaching row ids** (near-miss, RP-21 review) — the outline approval kept
   any UUID the client sent as a section id, and assemble uses those ids as `sections.id`, so an id

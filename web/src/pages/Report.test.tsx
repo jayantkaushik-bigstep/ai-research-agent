@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { createMemoryRouter } from "react-router";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "../App";
 import { ACTIVE_POLL_MS, type ReportDetail, type ReportSection } from "../api/reports";
@@ -9,6 +9,7 @@ import { routes } from "../app/routes";
 import { makeStore } from "../app/store";
 import { sampleReport } from "../mocks/reports";
 import { server } from "../mocks/server";
+import { FakeEventSource } from "../test/fakeEventSource";
 
 // Behaviours: sections in outline order with references; unknown report → not found. Feedback
 // (RP-29): every section has "Request change" and the report has a feedback box and Finalize
@@ -17,10 +18,16 @@ import { server } from "../mocks/server";
 // accepted the page locks and refreshes until the worker picks it up; the clarification question
 // shows inline as plain text and answering it sends report feedback; Finalize asks first, then
 // posts, locks and refreshes until the report is done; a finalized report has no feedback
-// controls. Refreshes are driven with fake timers (polling every ACTIVE_POLL_MS).
+// controls. Refreshes are driven with fake timers (polling every ACTIVE_POLL_MS). Analysis
+// (RP-38): its refs scroll to and focus the section heading or the reference they point to.
+
+beforeEach(() => {
+  FakeEventSource.install(); // the analysis panel follows the report's event stream
+});
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 /** Fake timers that still advance on their own, so MUI transitions and MSW keep working. */
@@ -63,14 +70,20 @@ const finalizeButton = () => screen.getByRole("button", { name: "Finalize report
 const reportField = () =>
   within(screen.getByRole("form", { name: "Feedback on the report" })).getByRole("textbox");
 
-test("renders the report's sections in outline order, its references, then the chat", async () => {
+test("renders the report's sections in outline order, its references, analysis, then the chat", async () => {
   renderAt("/reports/rep-1");
 
   expect(
     await screen.findByRole("heading", { level: 1, name: "Heat pumps in cold climates" }),
   ).toBeInTheDocument();
   const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-  expect(headings).toEqual(["Performance", "Costs", "References", "Ask about this report"]);
+  expect(headings).toEqual([
+    "Performance",
+    "Costs",
+    "References",
+    "Analysis",
+    "Ask about this report",
+  ]);
   expect(screen.getAllByRole("button", { name: /^Citation 1:/ })).toHaveLength(3);
   // Awaiting feedback: every section takes a change request; the report takes one and Finalize.
   for (const title of ["Performance", "Costs"]) {
@@ -164,6 +177,31 @@ test.each([
     expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
   },
 );
+
+test("analysis refs scroll to and focus the section or source they point to", async () => {
+  const scrolled: Element[] = [];
+  const scrollIntoView = vi.fn(function (this: Element) {
+    scrolled.push(this);
+  });
+  Element.prototype.scrollIntoView = scrollIntoView; // jsdom has no scrolling
+  try {
+    renderAt("/reports/rep-1");
+    const risks = within(await screen.findByRole("list", { name: "Risks" }));
+
+    fireEvent.click(risks.getByRole("button", { name: "Go to section: Costs" }));
+    const costs = screen.getByRole("heading", { level: 2, name: "Costs" });
+    expect(scrolled).toEqual([costs]);
+    expect(costs).toHaveFocus();
+
+    fireEvent.click(risks.getByRole("button", { name: /^Go to source \[2\]/ }));
+    const reference = within(region("References")).getAllByRole("listitem")[1];
+    expect(reference).toHaveTextContent("Heat pump installation cost survey");
+    expect(scrolled).toEqual([costs, reference]);
+    expect(reference).toHaveFocus();
+  } finally {
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  }
+});
 
 test("the clarification question shows inline as text and can be answered", async () => {
   const question = "Which section do you mean: <b>Costs</b> or Performance?";
