@@ -288,6 +288,7 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
   - implementations: `ddgs`, `tavily`, `wikipedia`, `fake`
   - fallback chain on error or empty results
   - URL normalization (strip `utm_*`, fragments, trailing slash) and dedupe
+  - (Added during RP-6: lowercase scheme/host, default ports and common click-tracking params (`gclid`, `fbclid`, ...) are also removed, and non-http(s) URLs are dropped; each provider call has a `SEARCH_TIMEOUT_S` timeout; Wikipedia gets a generic `WIKIPEDIA_USER_AGENT` with no personal details; if every provider fails the chain returns `[]` with a warning so T11 can mark the section `insufficient_sources`.)
 - Tests: `tests/providers/test_search.py`: dedupe, normalization, fallback on exception, fallback on empty
 - Deps: T2 · Par · Completeness 9/10
 
