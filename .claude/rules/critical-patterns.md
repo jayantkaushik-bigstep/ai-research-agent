@@ -1,0 +1,42 @@
+# Critical Patterns
+
+Patterns that have caused (or nearly caused) an incident in this project. Grows over time.
+Add an entry when: a real incident's root cause is a code/process pattern, a near-miss is caught
+in review, a debug session runs longer than ~2 hours, or the same mistake is made by 2+ people.
+
+**Format:** Name — the failure mode — the specific prevention.
+
+## Patterns
+
+None yet. Move a watch-list item up the first time it bites.
+
+## Watch-list
+
+Risks for this project that haven't bitten yet:
+
+- **LLM-invented citation** — the writer emits a URL or source label that was never fetched →
+  citations attach at read time (`source_key` on every passage); the writer may cite only evidence
+  ids; only `fetched_ok` sources get an `S` label; the validator drops anything else.
+- **Self-grading evaluation** — the eval judge reuses the verify node's prompt or model and scores
+  its own work → evaluators use a different judge prompt and model.
+- **Edit leaks into other sections** — a section edit re-runs or renumbers untouched sections →
+  dispatch only target sections; labels are never renumbered; test that other sections stay
+  byte-identical.
+- **Parallel `Send` branches overwrite state** — two section workers write the same state key →
+  merge reducers on `sections` and `sources`.
+- **Check-then-connect SSRF** — the guard and the HTTP client resolve DNS separately, so a rebinding
+  host reaches an internal address → connect to the exact address that was vetted; re-check on
+  every redirect.
+- **Prompt injection from a fetched page** — page text tells the model to ignore instructions or
+  cite something else → evidence delimiters, no tools for the writer, output validated against
+  evidence ids.
+- **Cross-user retrieval** — a vector query without the `report_id` filter returns another user's
+  chunks → retriever requires an ownership-checked `report_id`; isolation test with two users.
+- **Free-tier rate limits mid-run** — 429s fail reports once several users are active → fast/strong
+  tiers, Groq → Gemini fallback, Redis token bucket, `max_jobs=2`, checkpoint resume on Retry.
+- **Unverified shown as supported** — the judge call fails and claims pass as verified → keep them
+  as `unverified` and mark them in the UI.
+- **Tests reading a developer's `.env`** — the suite passes locally and fails on a clean checkout →
+  test settings supply every required value explicitly; trust only a clean-clone CI run.
+- **Green PRs that break together** — two PRs pass CI separately and break `dev` when merged →
+  update from latest `dev` and re-run CI before merging when the same files changed.
