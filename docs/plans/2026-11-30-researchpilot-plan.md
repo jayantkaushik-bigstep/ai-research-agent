@@ -3,6 +3,8 @@
 > Status: draft for team review · Date: 2026-11-30 · Next step: `/bstack:plan-review eng` then `/bstack:implement`
 >
 > **Update 2026-11-30: server deployment removed from scope.** T30, T31, T33, T34 and T35 (tracker RP-30, 31, 33, 34, 35) are canceled. The app runs locally: Postgres and Redis in Docker Compose, with the API, worker and web app run from the repo. T32 CI stays. T49 and T50 now run against the local stack. Team assignments and the 4-day schedule live in `docs/Development-Plan-ResearchPilot.xlsx`.
+>
+> **Update 2026-11-30 (2): accounts and login removed from scope.** T17 Auth (RP-17) and T24 Auth pages (RP-24) are canceled. The app runs with **one built-in local user**: the `users` table, `user_id` columns, ownership checks and per-user quotas stay, so accounts can be added later without schema or data-access changes, but there is no login, session cookie or CSRF header. Dependencies on T17/T24 below are removed.
 
 ## R.I.C.E. block
 
@@ -13,7 +15,7 @@ Not present. `bin/bstack-rice path` found no SKILL.md in this repo. Run `/bstack
 ## Input
 
 - **Spec:** `~/Downloads/ResearchPilot_Project_Brief.md` (the project brief). Its "What the System Must Do", "Evaluation" and "Ground Rules" sections are treated as acceptance criteria.
-- **Extra requirement from the team:** the app should be built like a real multi-user product (accounts, quotas, background jobs). Server deployment was planned at first and later descoped (see the update note above).
+- **Extra requirement from the team:** the app should be built like a real multi-user product (quotas, background jobs, data scoped by `user_id`). Accounts and login were later descoped (one built-in local user). Server deployment was planned at first and later descoped (see the update note above).
 - **Decisions confirmed at the scope gate:**
 
 | ID | Decision | Choice |
@@ -21,7 +23,7 @@ Not present. `bin/bstack-rice path` found no SKILL.md in this repo. Run `/bstack
 | D1 | Scope | All 4 modules, built in phases (deployment later descoped) |
 | D2 | Hosting | ~~One cloud VM running Docker Compose behind Caddy~~ Descoped: local only |
 | D3 | UI | React 19 + TypeScript (Vite, MUI v5, Redux Toolkit + RTK Query) |
-| D4 | Auth | Email + password accounts, per-user quotas |
+| D4 | Auth | ~~Email + password accounts~~ Descoped: one built-in local user; per-user quotas apply to it |
 
 - **Prior decision reversed (stated explicitly):** in the earlier discussion we suggested SQLite + Chroma and Streamlit for a local build. The multi-user design changes that (these choices stay even with deployment descoped):
   - **Postgres 16 + pgvector** replaces both SQLite and Chroma. One database holds app data, LangGraph checkpoints and vectors, gives the team one thing to back up, and handles concurrent users.
@@ -51,7 +53,7 @@ This is greenfield and runs locally, so rollback means reverting a **change**, n
    - quota limits
 5. **One-way doors, which need sign-off:**
    - **Embedding model / vector dimension.** `kb_chunks.embedding` is `vector(384)`. Changing the model means a migration plus a full re-embed of every ingested report. That's reversible only by re-embedding again.
-   - **User-initiated deletes are hard deletes.** Deleting a report or account removes its rows, chunks and checkpoint thread for privacy. Only a manual `pg_dump` taken earlier can bring them back.
+   - **User-initiated deletes are hard deletes.** Deleting a report removes its rows, chunks and checkpoint thread for privacy. Only a manual `pg_dump` taken earlier can bring them back.
 
 ---
 
@@ -67,7 +69,7 @@ This is greenfield and runs locally, so rollback means reverting a **change**, n
    - report, chatbot and system metrics
    - a v1 vs v2 comparison (verify step off vs on)
    - LangSmith traces
-5. Platform: accounts, quotas, background jobs, CI. (Server deployment, backups and CD were descoped.)
+5. Platform: quotas, background jobs, CI. (Accounts/login, server deployment, backups and CD were descoped.)
 
 **Complexity trigger fired:** the plan covers 50+ files and 6 new services/graphs. The team accepted this at D1 because the brief grades all four modules. Two things keep it manageable:
 - Tasks are sized to 30 minutes or less each.
@@ -81,8 +83,7 @@ This is greenfield and runs locally, so rollback means reverting a **change**, n
 - cost-aware model router
 - side-by-side topic comparison
 - chat across all of a user's reports
-- OAuth/social login
-- email verification and self-service password reset (an admin script `scripts/reset_password.py` covers resets for now)
+- accounts and login of any kind (T17, T24 canceled; one built-in local user), including OAuth/social login
 
 **Comes almost free:** report version history with diffs. `section_versions` is needed for section-level editing anyway, and the UI diff is one task (T28).
 
@@ -105,9 +106,8 @@ researchpilot/
   backend/                    Python 3.12, uv
     app/
       main.py config.py deps.py observability.py quota.py
-      api/          routes_auth.py routes_reports.py routes_events.py routes_analysis.py routes_chat.py
+      api/          routes_reports.py routes_events.py routes_analysis.py routes_chat.py
       schemas/      pydantic request/response models (source of the OpenAPI contract)
-      auth/         security.py service.py
       db/           base.py session.py models.py repositories/
       providers/    llm.py search.py fetch.py embeddings.py ratelimit.py   (only place vendor SDKs are imported)
       agents/research/  state.py graph.py prompts.py nodes/{plan,search,read,write,verify,assemble,feedback}.py
@@ -134,7 +134,7 @@ researchpilot/
 
 | App | Blast radius if it breaks | Reversibility | Two-week smell to avoid | Owner in production |
 |---|---|---|---|---|
-| `backend` api | All users: no login, no reports | Two-way (git revert) | Business logic inside route handlers; ownership checks missed on one route | Platform owner |
+| `backend` api | The whole app: no reports | Two-way (git revert) | Business logic inside route handlers; ownership checks missed on one route | Platform owner |
 | `backend` worker + research graph | New and in-progress reports fail; finished reports are unaffected | Two-way; checkpoints let failed runs resume | Prompts scattered across nodes; uncited sentences slipping through | Research-agent owner |
 | analysis / chat graphs | Only that feature | Two-way | Retrieval threshold hardcoded and untuned | Analysis owner / Chat owner |
 | `web` | All users' UI | Two-way | Raw HTML rendering of LLM output (XSS) | Frontend owner |
@@ -151,7 +151,7 @@ Ownership: module owners as above (names in the Excel workbook). There is no pro
 
 ```
 Browser (React SPA)
-   │  http://localhost:5173 (cookie auth, X-CSRF header on mutations)
+   │  http://localhost:5173 (no login: one built-in local user)
    ▼
 Vite dev server ── serves the React app
    │             ── proxies /api/* → localhost:8000 (SSE passes through)
@@ -421,21 +421,7 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 
 ### Phase 2: Platform API (Lane B; starts after T4, parallel to Phase 1)
 
-**T17. Auth**
-- Create: `app/auth/security.py`, `app/auth/service.py`, `app/api/routes_auth.py`, `app/deps.py`, `scripts/reset_password.py`.
-- Passwords: argon2 (pwdlib).
-- Sessions:
-  - JWT (HS256, 7-day) in an `HttpOnly; Secure; SameSite=Lax` cookie
-  - mutating requests must send `X-CSRF: 1` and come from `ALLOWED_ORIGIN`
-- Login is limited to 5 attempts/min per IP+email.
-- Tests: `tests/api/test_auth.py`:
-  - duplicate email → 409
-  - wrong password and unknown email give the same 401 message
-  - cookie flags set
-  - expired or tampered token → 401
-  - missing CSRF header → 403
-  - the 6th login within a minute → 429
-- Deps: T4 · Par · Completeness 10/10
+**T17. Auth: canceled** (RP-17). Accounts and login are out of scope; the app uses one built-in local user. The original task text is in git history if accounts return.
 
 **T18. Quotas**
 - Create: `app/quota.py`.
@@ -452,9 +438,9 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 - SSE: replay from `Last-Event-ID`, then go live; heartbeat every 15 s; ownership check.
 - Tests:
   - a reconnect gets the missed events in order, with no duplicates
-  - another user's report → 404
+  - unknown report → 404
   - heartbeat sent
-- Deps: T4, T17 · Completeness 9/10
+- Deps: T4 · Completeness 9/10
 
 **T20. Worker**
 - Create: `app/worker/main.py` (arq `WorkerSettings`, `max_jobs=2`, `job_timeout=900`), `app/worker/jobs.py`.
@@ -480,10 +466,10 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 - Tests: `tests/api/test_reports.py`:
   - every endpoint's happy path
   - wrong state → 409
-  - another user's report → 404 (not 403, so the report's existence isn't revealed)
+  - unknown report → 404 (reports are still scoped by `user_id`, so this keeps working if accounts return)
   - delete leaves no checkpoint rows
   - over quota → 429
-- Deps: T17, T18, T20 · Completeness 10/10
+- Deps: T18, T20 · Completeness 10/10
 
 **T22. App shell**
 - Create: `app/main.py`:
@@ -506,16 +492,13 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 - Tests: the app renders; the API client sends the CSRF header and credentials
 - Deps: T22 · Completeness 8/10
 
-**T24. Auth pages**
-- Create: `pages/Login.tsx`, `pages/Register.tsx`, `components/AuthGuard.tsx`, logout in the app bar.
-- Tests: field validation; a 401 anywhere redirects to `/login`; server error message shown
-- Deps: T23 · Completeness 9/10
+**T24. Auth pages: canceled** (RP-24). No login screens; the app opens straight to the dashboard.
 
 **T25. Dashboard and new report**
 - Create: `pages/Dashboard.tsx`, `components/NewReportForm.tsx`.
 - Report list with status chips, a topic field (5-200 characters), remaining quota, delete with a confirm dialog.
 - Tests: statuses render; a 429 shows the reset time; delete needs confirmation
-- Deps: T24 · Completeness 8/10
+- Deps: T23 · Completeness 8/10
 
 **T26. Live progress**
 - Create: `hooks/useRunEvents.ts` (EventSource, reconnect, Last-Event-ID), `components/ProgressTimeline.tsx`.
@@ -695,7 +678,6 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 - Run `/bstack:cso` on the repo and fix the findings.
 - Add a small FastAPI middleware for security headers (CSP, X-Frame-Options, X-Content-Type-Options); these were planned for Caddy in the canceled T31.
 - Re-check:
-  - cookie flags and the CSRF header check
   - SSRF tests (T7) and ownership 404s (T21, T40)
   - `pip-audit` and `npm audit`
   - no secrets in git history (gitleaks)
@@ -726,8 +708,8 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 
 ```
 Lane A  Research agent   T9 → T10 → T11 → T12 → T13 → T14 → T15 → T16 → T36 → T37
-Lane B  Platform API     T17 → T18 → T19 → T22 → (T20, T21 after T15)
-Lane C  Web              T23 → T24 → T25 / T26 / T27 / T28 → T29 → T38 → T43
+Lane B  Platform API     T18 → T19 → T22 → (T20, T21 after T15)
+Lane C  Web              T23 → T25 / T26 / T27 / T28 → T29 → T38 → T43
 Lane D  CI + eval        T32 → T44 → T47 → T45 → T46 → T48   (T30, T31, T33-T35 canceled)
 Lane A/B after M1        T39 → T40 → T41 → T42 ; T46 → T48 ; T49 to T52
 ```
@@ -779,11 +761,10 @@ Default test doubles: the `fake` LLM provider (deterministic), the `fake` search
 | Stable source labels | `tests/agents/research/test_assemble.py` | unit | revision keeps labels, duplicate URL, uncited excluded, transaction rollback |
 | HITL pause/resume | `tests/agents/research/test_graph.py` | integration | edited outline, restart between steps |
 | Section-only edits | `tests/agents/research/test_feedback.py` | integration | other sections byte-identical, add/remove/replace, clarification |
-| Auth | `tests/api/test_auth.py` | integration | dup email, uniform 401, cookie flags, CSRF, brute-force limit, tampered JWT |
 | Quotas | `tests/test_quota.py` | integration | cap, day rollover, concurrent increments |
 | SSE replay | `tests/api/test_events.py` | integration | reconnect order, no dupes, ownership |
 | Worker jobs | `tests/worker/test_jobs.py` | integration | failure → failed, duplicate resume, retry from checkpoint |
-| Reports API ownership + state | `tests/api/test_reports.py` | integration | 404 for other user, 409 wrong state, delete removes checkpoint + chunks |
+| Reports API ownership + state | `tests/api/test_reports.py` | integration | 404 for unknown report, 409 wrong state, delete removes checkpoint + chunks |
 | Analysis refs traceable | `tests/agents/analysis/test_graph.py` | unit | unknown refs dropped, stale hash |
 | Section-aware chunking | `tests/kb/test_chunking.py` | unit | no cross-section chunks, marker/metadata match |
 | Retrieval isolation | `tests/kb/test_retriever.py` | integration | user A can't retrieve user B's chunks |
@@ -799,11 +780,7 @@ Default test doubles: the `fake` LLM provider (deterministic), the `fake` search
 
 ## Auth & Data-Safety Impact
 
-- **Accounts:**
-  - argon2 hashes
-  - JWT in an `HttpOnly; Secure; SameSite=Lax` cookie, never in localStorage
-  - CSRF header plus an origin check on mutations
-  - uniform login errors and a rate limit against brute force
+- **Accounts:** descoped (T17, T24 canceled). There is no login, session cookie or CSRF header; the app runs as one built-in local user and is meant to run on localhost only. If it is ever exposed beyond localhost, accounts (T17) must come back first.
 - **Isolation:**
   - every repository query on user data filters by `user_id`
   - the retriever filters by a `report_id` already checked for ownership
@@ -823,7 +800,7 @@ Default test doubles: the `fake` LLM provider (deterministic), the `fake` search
   - `.env.example` holds placeholders
   - gitleaks runs in pre-commit and CI
 - **Abuse and cost:** per-user daily quotas plus a global daily LLM-call budget. When the budget is hit, new jobs are refused with a clear message instead of failing halfway.
-- **Deletion:** report and account deletes cascade to sections, sources, chunks, chats and checkpoint threads.
+- **Deletion:** report deletes cascade to sections, sources, chunks, chats and checkpoint threads.
 
 ---
 
@@ -868,12 +845,11 @@ Default test doubles: the `fake` LLM provider (deterministic), the `fake` search
   - SSRF guard with redirect re-checks (T7)
   - untrusted-evidence prompting and output validation (T12)
   - ownership filters and 404s (T21, T40)
-  - login rate limit, CSRF and cookie flags (T17)
   - quotas (T18)
   - security headers (FastAPI middleware, T49)
   - `/bstack:cso` pass (T49)
 - Detection:
-  - blocked-fetch and failed-login log counters
+  - blocked-fetch log counters
   - a sudden jump in `usage.llm_calls`
 
 Also tracked (not top 3):

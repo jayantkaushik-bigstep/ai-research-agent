@@ -1,7 +1,7 @@
 # Security Rules
 
-ResearchPilot is a public multi-user app that fetches arbitrary web pages on the server and feeds
-them to an LLM. Untrusted input arrives from users **and** from the web. These rules bind every
+ResearchPilot fetches arbitrary web pages on the server and feeds them to an LLM. Accounts are
+descoped for now (one built-in local user, localhost only), but data stays scoped by `user_id`. Untrusted input arrives from users **and** from the web. These rules bind every
 design artifact and all code.
 
 ## HARD BLOCKS (reject if violated)
@@ -26,9 +26,10 @@ design artifact and all code.
 
 ## REQUIRED PATTERNS
 
-- **Auth:** argon2 (pwdlib) hashes; JWT only in an `HttpOnly; Secure; SameSite=Lax` cookie, never in
-  localStorage; mutations need the `X-CSRF: 1` header and an `ALLOWED_ORIGIN` origin; wrong password
-  and unknown email give the same 401; login rate-limited per IP + email.
+- **Auth:** descoped for now (RP-17/RP-24 canceled): no login, session cookie or CSRF header, and the
+  app listens on localhost only. If accounts return, restore T17 from the plan's git history
+  (argon2 hashes, JWT in an `HttpOnly; Secure; SameSite=Lax` cookie, `X-CSRF` header, uniform 401,
+  login rate limit) before the app is reachable from any other machine.
 - **Quotas before work:** per-user daily caps and the global LLM-call budget are checked atomically
   (`INSERT … ON CONFLICT DO UPDATE … RETURNING`) before a job is enqueued, so abuse is refused up
   front instead of failing halfway.
