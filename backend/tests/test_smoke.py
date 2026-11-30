@@ -10,6 +10,9 @@ import pytest
     [
         "app",
         "app.config",
+        "app.db.base",
+        "app.db.models",
+        "app.db.session",
         "app.api",
         "app.agents",
         "app.agents.research",
