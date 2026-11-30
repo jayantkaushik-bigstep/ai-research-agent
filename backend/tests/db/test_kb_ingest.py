@@ -22,12 +22,6 @@ def prose(topic: str, sentences: int) -> str:
     return " ".join(f"{topic} fact number {k} is cited [{k % 3 + 1}]." for k in range(sentences))
 
 
-@pytest.fixture
-def user(users: list[uuid.UUID]) -> uuid.UUID:
-    """A committed user, removed (with reports, sections and chunks) afterwards."""
-    return users[0]
-
-
 async def _report(
     s: AsyncSession, user_id: uuid.UUID, contents: list[str]
 ) -> tuple[uuid.UUID, list[uuid.UUID]]:

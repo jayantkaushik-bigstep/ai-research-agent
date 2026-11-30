@@ -41,11 +41,23 @@ async def _new_user(sessions: async_sessionmaker) -> uuid.UUID:
     return user_id
 
 
-@pytest.fixture
-async def users(sessions: async_sessionmaker) -> AsyncIterator[list[uuid.UUID]]:
-    """Two committed users, removed (with everything under them) afterwards."""
-    ids = [await _new_user(sessions), await _new_user(sessions)]
-    yield ids
+async def _delete_users(sessions: async_sessionmaker, ids: list[uuid.UUID]) -> None:
     async with sessions() as s:
         await s.execute(delete(User).where(User.id.in_(ids)))
         await s.commit()
+
+
+@pytest.fixture
+async def user(sessions: async_sessionmaker) -> AsyncIterator[uuid.UUID]:
+    """A committed user, removed (with everything it owns, by cascade) afterwards."""
+    user_id = await _new_user(sessions)
+    yield user_id
+    await _delete_users(sessions, [user_id])
+
+
+@pytest.fixture
+async def users(sessions: async_sessionmaker) -> AsyncIterator[list[uuid.UUID]]:
+    """Two committed users (for isolation tests), removed with everything under them afterwards."""
+    ids = [await _new_user(sessions), await _new_user(sessions)]
+    yield ids
+    await _delete_users(sessions, ids)
