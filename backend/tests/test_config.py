@@ -87,9 +87,10 @@ def test_valid_prod_config_loads() -> None:
         ({"jwt_secret": None}, "JWT_SECRET is required"),
         ({"jwt_secret": "change-me"}, "JWT_SECRET must be a random value"),
         ({"jwt_secret": "short-secret"}, "JWT_SECRET must be a random value"),
-        ({"llm_provider": "fake"}, "fake LLM/search providers are not allowed"),
-        ({"search_provider": "fake"}, "fake LLM/search providers are not allowed"),
-        ({"llm_fallback_provider": "fake"}, "fake LLM/search providers are not allowed"),
+        ({"llm_provider": "fake"}, "fake LLM/search/embedding providers are not allowed"),
+        ({"search_provider": "fake"}, "fake LLM/search/embedding providers are not allowed"),
+        ({"llm_fallback_provider": "fake"}, "fake LLM/search/embedding providers are not allowed"),
+        ({"embedding_provider": "fake"}, "fake LLM/search/embedding providers are not allowed"),
     ],
 )
 def test_prod_rejects_unsafe_config(overrides: dict[str, object], message: str) -> None:
