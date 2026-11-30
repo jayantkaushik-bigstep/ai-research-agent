@@ -24,3 +24,6 @@ data/
 
 # Web: intermediate schema written by `npm run gen:api`
 web/openapi.json
+
+# Eval runner results (eval/run_eval.py)
+eval/results/

@@ -681,6 +681,7 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 - Create: `eval/compare.py` → `docs/eval_report.md` with tables, deltas and LangSmith experiment links.
 - Tests: resume skips topics that are already done
 - Deps: T45 to T47 · Completeness 8/10
+- (Updated during RP-48: the runner drives the backend in-process through `eval/backend_pipeline.py`; a real run executes in the backend's environment (`uv run --project ../backend python run_eval.py ...`, every eval dependency is already a backend dependency), so `eval/`'s lockfile and CI never include the backend. Each report runs on the worker's Postgres checkpointer as a separate eval user, tagged by `run_config()` with `pipeline:v1|v2`, a per-results-file run tag and the root run name `research`. The scripted edit targets the first drafted section explicitly, in RP-15's `FeedbackAction` shape or RP-16's `FeedbackRequest` shape, whichever the backend has, and records whether the other sections and labels stayed identical. Chat questions are skipped with a recorded reason until RP-41 adds the chat graph. Results go to `eval/results/<version>.json` (gitignored) after every step; done topics are skipped and a partial topic resumes at its first missing step (an interrupted report is regenerated). Scoring is local; with LangSmith configured, the stored outputs and scores are published as experiments by replay, and system metrics are collected for the run tag.)
 
 ### Phase 8: Hardening and docs
 
