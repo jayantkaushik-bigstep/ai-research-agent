@@ -1,18 +1,18 @@
 """Database access for the analysis graph (RP-36): load a report snapshot, hash it, save and
 read back analyses.
 
-Storage assumptions (RP-14's assemble node and `app/db/repositories/reports.py` are not merged
-yet; this module reads the existing tables directly, the same way `app/kb/ingest.py` does, and
-should move onto RP-14's repository once it lands):
+Reads the tables RP-14's assemble node writes (`app/db/repositories/reports.py` holds only
+its locked write path, so these read queries live here, like `app/kb/ingest.py`'s):
 - `sections.content` is the section's markdown with inline `[n]` markers; `version` is bumped
   on every edit (history in `section_versions`).
-- `sources.label` (`S1`...) is stable per report and set only on fetched sources.
+- `sources.label` (`S1`...) is stable per report and set only on cited sources. Page text is
+  not stored, so a source is represented by its `claims` rows for the current section version.
 - `section_sources` links a section to the sources it cites. Like the report view (RP-28), the
   analysis trusts that relation, not the `[n]` markers in the text ("Text-matched citation
   markers", critical-patterns.md), so a reference is valid only if it is in that relation.
 
 Contract 3: `load_snapshot` and `latest_analysis` check the report belongs to `user_id`; an
-unknown or foreign report raises `ReportNotFound` (the API maps it to 404).
+unknown or foreign report raises `app.quota.ReportNotFound` (the API maps it to 404).
 """
 
 import hashlib
@@ -30,11 +30,8 @@ from app.agents.analysis.schemas import (
     SourceSnapshot,
     is_completed,
 )
-from app.db.models import Analysis, Report, Section, SectionSource, Source
-
-
-class ReportNotFound(Exception):
-    """No report with this id belongs to this user."""
+from app.db.models import Analysis, Claim, Report, Section, SectionSource, Source
+from app.quota import ReportNotFound
 
 
 async def load_snapshot(
@@ -73,10 +70,27 @@ async def load_snapshot(
         )
         for s in rows.scalars()
     ]
-    cited = {label for s in sections if is_completed(s) for label in s.source_labels}
+    analysed = {s.id for s in sections if is_completed(s)}
+    cited = {label for s in sections if s.id in analysed for label in s.source_labels}
     sources = await session.execute(
         select(Source).where(Source.report_id == report_id, Source.label.in_(cited))
     )
+    claim_rows = await session.execute(
+        select(Source.label, Claim.sentence)
+        .join(Source, Source.id == Claim.source_id)
+        .join(Section, Section.id == Claim.section_id)
+        .where(
+            Section.report_id == report_id,
+            Section.id.in_(analysed),
+            Claim.section_version == Section.version,
+            Source.label.in_(cited),
+        )
+        .order_by(Section.position, Claim.sentence)
+    )
+    claims: dict[str, list[str]] = {}
+    for label, sentence in claim_rows:
+        if sentence not in claims.setdefault(label, []):
+            claims[label].append(sentence)
     return ReportSnapshot(
         report_id=report_id,
         topic=topic,
@@ -88,7 +102,7 @@ async def load_snapshot(
                     url=src.url,
                     domain=src.domain,
                     title=src.title,
-                    text=src.extracted_text,
+                    claims=claims.get(src.label or "", []),
                 )
                 for src in sources.scalars()
             ),

@@ -154,7 +154,7 @@ async def test_source_batch_keeps_only_its_own_labels(monkeypatch) -> None:
         ]
     }
     calls = install(monkeypatch, {SourceSentimentAnswers: sequence(answer)})
-    sources = [s.model_copy(update={"text": "<b>page</b>"}) for s in _snapshot().sources]
+    sources = [s.model_copy(update={"claims": ["<b>page</b>"]}) for s in _snapshot().sources]
 
     out = await graph.source_sentiment({"report_id": "r1", "topic": "EVs", "sources": sources})
 

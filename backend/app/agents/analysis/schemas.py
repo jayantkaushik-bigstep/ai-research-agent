@@ -33,7 +33,10 @@ class SourceSnapshot(BaseModel):
     url: str
     domain: str
     title: str | None = None
-    text: str | None = None  # `sources.extracted_text`
+    # The report's sentences citing this source (claims of the current section versions). The
+    # source page text isn't stored (RP-14), so a source is judged by what the report draws
+    # from it.
+    claims: list[str] = []
 
 
 class ReportSnapshot(BaseModel):

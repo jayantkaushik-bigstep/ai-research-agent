@@ -30,7 +30,8 @@ SOURCE_SENTIMENT_PROMPT = ChatPromptTemplate.from_messages(
         (
             "system",
             "You rate the sentiment of web sources cited by a research report: the tone and "
-            "outlook each source takes on the report topic, judged only from its excerpt.\n"
+            "outlook of what the report draws from each source, judged only from the report "
+            "sentences that cite it (listed inside its <source> tag).\n"
             f"{_LABELS} Return one answer per source, using the source's label (for example "
             f"S3), with a one sentence rationale.\n{_UNTRUSTED}",
         ),

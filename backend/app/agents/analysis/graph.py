@@ -12,7 +12,8 @@ where `result` is the `AnalysisResult` also stored in `analyses.result` next to 
   from the same snapshot the LLM sees, so an edit made while the analysis runs shows as stale.
   A report with no completed section raises `NothingToAnalyse` (T37 refuses with 409 first).
 - Sentiment: fast tier per section (one `Send` each) and per cited source (`Send` per batch of
-  `SOURCE_BATCH` sources, judged from a `SOURCE_EXCERPT` excerpt); strong tier for the overall
+  `SOURCE_BATCH` sources, judged from up to `SOURCE_CLAIMS` report sentences citing it, since
+  page text isn't stored); strong tier for the overall
   sentiment (with a justification) and the recommendations, which need the whole report.
 - `validate_refs` drops a recommendation item unless every section id is an analysed section
   and every source label is cited (via `section_sources`) by one of the item's sections, and it
@@ -68,11 +69,11 @@ logger = logging.getLogger(__name__)
 
 ATTEMPTS = 2  # one retry of a malformed answer
 SOURCE_BATCH = 5
-SOURCE_EXCERPT = 1500  # characters of each source's text shown to the model
+SOURCE_CLAIMS = 10  # report sentences shown to the model per source
 MAX_ITEMS = 5  # per recommendation category, after validation
 CATEGORIES = ("takeaways", "opportunities", "risks", "next_steps")
 MALFORMED = "the model's answer did not match the expected format"
-NO_TEXT = "no stored text for this source"
+NO_CLAIMS = "no sentence in the analysed sections cites this source"
 
 
 class NothingToAnalyse(Exception):
@@ -134,11 +135,11 @@ def build_analysis_graph(sessions: Sessions | None = None) -> CompiledStateGraph
             )
         if not snapshot.analysed:
             raise NothingToAnalyse(state["report_id"])
-        textless = [src.label for src in snapshot.sources if not (src.text or "").strip()]
+        unclaimed = [src.label for src in snapshot.sources if not src.claims]
         return {
             "snapshot": snapshot,
             "report_hash": store.report_hash(snapshot),
-            "missing": [Missing(part=f"source:{label}", reason=NO_TEXT) for label in textless],
+            "missing": [Missing(part=f"source:{label}", reason=NO_CLAIMS) for label in unclaimed],
         }
 
     async def persist(state: AnalysisState) -> dict[str, Any]:
@@ -181,16 +182,16 @@ def build_analysis_graph(sessions: Sessions | None = None) -> CompiledStateGraph
 
 
 def fan_out(state: AnalysisState) -> list[Send]:
-    """One `Send` per completed section, one per batch of cited sources that have text."""
+    """One `Send` per completed section, one per batch of cited sources that have claims."""
     snapshot = state["snapshot"]
     base = {"report_id": state["report_id"], "topic": snapshot.topic}
-    with_text = [src for src in snapshot.sources if (src.text or "").strip()]
+    with_claims = [src for src in snapshot.sources if src.claims]
     return [
         Send("section_sentiment", SectionTask(**base, section=section))
         for section in snapshot.analysed
     ] + [
-        Send("source_sentiment", SourceTask(**base, sources=with_text[i : i + SOURCE_BATCH]))
-        for i in range(0, len(with_text), SOURCE_BATCH)
+        Send("source_sentiment", SourceTask(**base, sources=with_claims[i : i + SOURCE_BATCH]))
+        for i in range(0, len(with_claims), SOURCE_BATCH)
     ]
 
 
@@ -390,10 +391,10 @@ def _section_block(section: SectionSnapshot, *, sentiment: str | None = None) ->
 
 
 def _source_block(source: SourceSnapshot) -> str:
-    excerpt = (source.text or "").strip()[:SOURCE_EXCERPT]
+    claims = "\n".join(f"- {_escape(c)}" for c in source.claims[:SOURCE_CLAIMS])
     return (
         f'<source label="{_escape(source.label)}" domain="{_escape(source.domain)}" '
-        f'title="{_escape(source.title or "")}">\n{_escape(excerpt)}\n</source>'
+        f'title="{_escape(source.title or "")}">\n{claims}\n</source>'
     )
 
 

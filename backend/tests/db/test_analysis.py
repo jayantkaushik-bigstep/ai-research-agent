@@ -4,7 +4,8 @@ Cases:
 - A run analyses only completed sections and only the labelled sources they cite (an uncited
   label and an unlabelled source never reach a prompt), uses the fast tier for section/source
   sentiment and the strong tier for overall and recommendations, drops a recommendation citing
-  a source its section doesn't cite, lists a cited source with no stored text as missing, and
+  a source its section doesn't cite, shows a source only through claims of the current section
+  version, lists a cited source no claim cites as missing, and
   stores the result with the current `report_hash`.
 - `latest_analysis` is fresh after the run and stale after a section edit.
 - Another user's report → `ReportNotFound` (Contract 3); no completed section →
@@ -24,9 +25,10 @@ from app.agents.analysis.schemas import (
     SentimentAnswer,
     SourceSentimentAnswers,
 )
-from app.agents.analysis.store import ReportNotFound, latest_analysis, load_snapshot, report_hash
+from app.agents.analysis.store import latest_analysis, load_snapshot, report_hash
 from app.db.models import (
     Analysis,
+    Claim,
     PipelineVersion,
     Report,
     Section,
@@ -34,25 +36,21 @@ from app.db.models import (
     SectionStatus,
     Source,
 )
+from app.quota import ReportNotFound
 from tests.agents.analysis.fakes import install
 
 
 async def _report(s: AsyncSession, user_id: uuid.UUID) -> tuple[uuid.UUID, list[uuid.UUID]]:
-    """Sections: Market (ready, cites S1 S2 and an unlabelled source), Risks (weak, cites S2 S4),
-    Outlook (insufficient_sources, empty). S3 is labelled but uncited; S4 has no text."""
+    """Sections: Market (ready, version 2, cites S1 S2 and an unlabelled source, plus an old
+    version-1 claim), Risks (weak, links S2 S4, claims only S2), Outlook (insufficient_sources,
+    empty). S3 is labelled but uncited."""
     report_id = await s.scalar(
         insert(Report)
         .values(user_id=user_id, topic="EVs", thread_id=uuid.uuid4().hex, pipeline_version="v2")
         .returning(Report.id)
     )
     sources = {}
-    for key, label, text in [
-        ("S1", "S1", "Sales doubled."),
-        ("S2", "S2", "Costs are rising."),
-        ("S3", "S3", "Uncited page."),
-        ("S4", "S4", None),
-        ("bad", None, None),
-    ]:
+    for key, label in [("S1", "S1"), ("S2", "S2"), ("S3", "S3"), ("S4", "S4"), ("bad", None)]:
         sources[key] = await s.scalar(
             insert(Source)
             .values(
@@ -60,34 +58,56 @@ async def _report(s: AsyncSession, user_id: uuid.UUID) -> tuple[uuid.UUID, list[
                 label=label,
                 url=f"https://example.test/{report_id}/{key}",
                 domain="example.test",
-                extracted_text=text,
                 fetched_ok=label is not None,
             )
             .returning(Source.id)
         )
     sections = []
-    for position, (title, status, content, cites) in enumerate(
+    for position, (title, status, version, content, cites, claims) in enumerate(
         [
             (
                 "Market",
                 SectionStatus.ready,
+                2,
                 "Sales grew [1]. Prices fell [2].",
                 ["S1", "S2", "bad"],
+                [(2, "Sales grew.", "S1"), (2, "Prices fell.", "S2"), (1, "Old claim.", "S1")],
             ),
-            ("Risks", SectionStatus.weak, "Costs rose [2] [4].", ["S2", "S4"]),
-            ("Outlook", SectionStatus.insufficient_sources, "", []),
+            (
+                "Risks",
+                SectionStatus.weak,
+                1,
+                "Costs rose [2] [4].",
+                ["S2", "S4"],
+                [(1, "Costs rose.", "S2")],
+            ),
+            ("Outlook", SectionStatus.insufficient_sources, 1, "", [], []),
         ]
     ):
         section_id = await s.scalar(
             insert(Section)
             .values(
-                report_id=report_id, position=position, title=title, status=status, content=content
+                report_id=report_id,
+                position=position,
+                title=title,
+                status=status,
+                version=version,
+                content=content,
             )
             .returning(Section.id)
         )
         for key in cites:
             await s.execute(
                 insert(SectionSource).values(section_id=section_id, source_id=sources[key])
+            )
+        for claim_version, sentence, key in claims:
+            await s.execute(
+                insert(Claim).values(
+                    section_id=section_id,
+                    section_version=claim_version,
+                    sentence=sentence,
+                    source_id=sources[key],
+                )
             )
         sections.append(section_id)
     await s.commit()
@@ -146,7 +166,7 @@ async def test_run_stores_a_validated_analysis_that_goes_stale_after_an_edit(
             "risks": [{"text": "Costs", "section_ids": [str(risks)], "source_labels": ["S4"]}],
             "next_steps": [],
         },
-        "missing": [{"part": "source:S4", "reason": graph.NO_TEXT}],
+        "missing": [{"part": "source:S4", "reason": graph.NO_CLAIMS}],
         "dropped_items": 1,
     }
     assert sorted((name, tier) for name, tier, _ in calls) == [
@@ -156,7 +176,9 @@ async def test_run_stores_a_validated_analysis_that_goes_stale_after_an_edit(
         ("SentimentAnswer", "fast"),
         ("SourceSentimentAnswers", "fast"),
     ]
-    assert not any("S3" in text or "Outlook" in text or "/bad" in text for _, _, text in calls)
+    assert not any("S3" in t or "Outlook" in t or "Old claim" in t for _, _, t in calls)
+    source_prompt = next(t for name, _, t in calls if name == "SourceSentimentAnswers")
+    assert "- Sales grew." in source_prompt and "- Costs rose." in source_prompt
 
     async with sessions() as s:
         row = await s.scalar(select(Analysis).where(Analysis.report_id == report_id))
