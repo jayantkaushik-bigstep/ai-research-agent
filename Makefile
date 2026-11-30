@@ -2,10 +2,16 @@ BACKEND := backend
 UV := uv run --project $(BACKEND)
 COMPOSE := docker compose -f deploy/docker-compose.yml
 
-.PHONY: help install up down migrate dev-api dev-worker lint format test check
+# Throwaway Postgres + pgvector for the DB tests. Separate from the dev database, and bound to
+# localhost on a high port so it doesn't clash with other local Postgres instances.
+TEST_DB_CONTAINER := researchpilot-test-db
+TEST_DB_PORT ?= 55433
+TEST_DATABASE_URL ?= postgresql+psycopg://researchpilot:researchpilot@127.0.0.1:$(TEST_DB_PORT)/researchpilot_test
+
+.PHONY: help install up down migrate dev-api dev-worker lint format test check test-db test-db-down
 
 help: ## List available targets
-	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-10s %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-12s %s\n", $$1, $$2}'
 
 install: ## Install backend dependencies and the git pre-commit hooks
 	cd $(BACKEND) && uv sync
@@ -17,7 +23,7 @@ up: ## Start local Postgres + Redis and wait until both are healthy
 down: ## Stop local Postgres + Redis (data volumes are kept)
 	$(COMPOSE) down
 
-migrate: ## Apply database migrations (Alembic arrives with RP-4)
+migrate: ## Apply database migrations to the dev database (needs `make up`)
 	cd $(BACKEND) && uv run alembic upgrade head
 
 dev-api: ## Run the API with auto-reload on :8000 (app.main arrives with RP-22)
@@ -29,10 +35,20 @@ dev-worker: ## Run the arq worker (app.worker arrives with RP-20)
 lint: ## Ruff lint + format check, and import boundary contracts
 	cd $(BACKEND) && uv run ruff check . && uv run ruff format --check . && uv run lint-imports
 
-format: ## Auto-fix lint issues and format the backend
-	cd $(BACKEND) && uv run ruff check --fix . && uv run ruff format .
+format: ## Format and auto-fix lint issues in the backend
+	cd $(BACKEND) && uv run ruff format . && uv run ruff check --fix .
 
-test: ## Run the backend test suite
-	cd $(BACKEND) && uv run pytest
+test: ## Run the backend test suite (DB tests need `make test-db` first)
+	cd $(BACKEND) && TEST_DATABASE_URL=$(TEST_DATABASE_URL) uv run pytest
+
+test-db: ## Start the throwaway test database (Postgres 16 + pgvector) on TEST_DB_PORT
+	@docker start $(TEST_DB_CONTAINER) >/dev/null 2>&1 || docker run -d --name $(TEST_DB_CONTAINER) \
+		-e POSTGRES_USER=researchpilot -e POSTGRES_PASSWORD=researchpilot \
+		-e POSTGRES_DB=researchpilot_test -p 127.0.0.1:$(TEST_DB_PORT):5432 pgvector/pgvector:pg16
+	@until docker exec $(TEST_DB_CONTAINER) pg_isready -U researchpilot -d researchpilot_test >/dev/null 2>&1; do sleep 1; done
+	@echo "Test database ready on 127.0.0.1:$(TEST_DB_PORT)"
+
+test-db-down: ## Remove the test database container
+	docker rm -f $(TEST_DB_CONTAINER)
 
 check: lint test ## Everything CI runs for the backend
