@@ -94,6 +94,25 @@ test("an exhausted quota disables the button and shows the reset time", async ()
   expect(screen.getByRole("alert")).toHaveTextContent(formatResetTime(RESET_AT));
 });
 
+test("a 429 without a reset time shows the server's message instead", async () => {
+  server.use(
+    http.post("/api/reports", () =>
+      HttpResponse.json(
+        { error: "The service has reached today's usage budget", request_id: "r", reset_at: null },
+        { status: 429 },
+      ),
+    ),
+  );
+  renderWithStore(<NewReportForm />);
+
+  fireEvent.change(topicField(), { target: { value: "Heat pumps in cold climates" } });
+  submit();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The service has reached today's usage budget",
+  );
+});
+
 test("shows the server's error message", async () => {
   server.use(
     http.post("/api/reports", () =>

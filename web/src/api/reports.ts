@@ -31,11 +31,15 @@ export interface Quota {
   reset_at: string;
 }
 
-/** The body of a 429 from any quota-checked endpoint (T18). */
+/**
+ * The body of a 429 from any quota-checked endpoint: `QuotaErrorBody` in
+ * backend/app/schemas/system.py (RP-18). `reset_at` is null for caps that never reset, such as
+ * feedback rounds per report.
+ */
 export interface QuotaExceededBody {
   error: string;
   request_id: string | null;
-  reset_at: string;
+  reset_at: string | null;
 }
 
 export const TOPIC_MIN_CHARS = 5;
