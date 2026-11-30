@@ -26,33 +26,27 @@ Metrics (feedback keys):
 For the support metrics only "supported" counts; "partial" and "unsupported" counts go in the
 comment.
 
-Judge (no self-grading, critical-patterns.md): the prompts below are written for evaluation and
-share nothing with the app's VERIFY_PROMPT, and the model comes from eval-only settings:
-- `EVAL_JUDGE_PROVIDER`: `groq` or `gemini`.
-- `EVAL_JUDGE_MODEL`: the model name; refused if it equals the app's `MODEL_STRONG` or
-  `FALLBACK_MODEL_STRONG`, the models that write and verify reports.
-- `EVAL_JUDGE_API_KEY`: the key for that provider (its own quota, apart from the app's).
-`report_evaluators()` without a judge reads these from the process environment (they sit under
-"Evaluation" in the root .env.example) and raises `JudgeConfigError` when they are missing. A judge is any callable `(system, user, schema) -> schema instance`, so tests inject a
-fake. Report text and evidence are untrusted (written from web pages): they go into prompts
-HTML-escaped inside delimiter tags. A failed or malformed judge answer gives `score: None` with
-the error in the comment, never a pass.
+Judge: the independent judge in `evaluators.judge` (eval-only EVAL_JUDGE_* settings, refused
+when it is the app's own strong model). The prompts below are written for evaluation and share
+nothing with the app's VERIFY_PROMPT. `report_evaluators()` without a judge builds one with
+`judge_from_env()`. Report text and evidence are untrusted (written from web pages): they go into
+prompts HTML-escaped inside delimiter tags. A failed or malformed judge answer gives `score: None`
+with the error in the comment, never a pass.
 
 Output format: each evaluator takes LangSmith's `outputs` (and `reference_outputs`) arguments
 and returns `{"key", "score", "comment"}` dicts (a list of them for source diversity), per
 https://docs.langchain.com/langsmith/code-evaluator-sdk.
 """
 
-import html
 import math
-import os
 from collections import Counter
-from collections.abc import Callable, Mapping
-from typing import Annotated, Any, Literal, Protocol
+from collections.abc import Callable
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from dataset_schema import Aspect, Slug, Text, _Strict
+from evaluators.judge import Judge, JudgeError, ask, by_id, escape, failed, judge_from_env, result
 
 Label = Annotated[str, StringConstraints(pattern=r"^S[1-9][0-9]*$")]
 Verdict = Literal["supported", "partial", "unsupported"]
@@ -108,18 +102,6 @@ class ReportSnapshot(_Strict):
 
 
 # --- Judge ----------------------------------------------------------------------------------
-
-
-class Judge(Protocol):
-    def __call__[T: BaseModel](self, system: str, user: str, schema: type[T]) -> T: ...
-
-
-class JudgeConfigError(Exception):
-    """The eval judge is not configured, or is configured to grade its own work."""
-
-
-class JudgeError(Exception):
-    """The judge's answer is missing or doesn't match the question."""
 
 
 class SupportJudgement(BaseModel):
@@ -182,39 +164,6 @@ READABILITY_PROMPT = (
     "Give the score and a one-line reason.\n" + _UNTRUSTED
 )
 
-_PROVIDERS = ("groq", "gemini")
-
-
-def judge_from_env(env: Mapping[str, str] = os.environ) -> Judge:
-    """The LLM judge configured by the EVAL_JUDGE_* variables (see the module docstring)."""
-    provider = env.get("EVAL_JUDGE_PROVIDER", "").strip()
-    model = env.get("EVAL_JUDGE_MODEL", "").strip()
-    api_key = env.get("EVAL_JUDGE_API_KEY", "").strip()
-    if provider not in _PROVIDERS:
-        raise JudgeConfigError(f"set EVAL_JUDGE_PROVIDER to one of {_PROVIDERS}")
-    if not (model and api_key):
-        raise JudgeConfigError("set EVAL_JUDGE_MODEL and EVAL_JUDGE_API_KEY")
-    app_models = {env.get(k, "").strip() for k in ("MODEL_STRONG", "FALLBACK_MODEL_STRONG")}
-    if model in app_models:
-        raise JudgeConfigError(
-            f"EVAL_JUDGE_MODEL={model} is the app's strong model: the judge would grade its own work"
-        )
-
-    if provider == "groq":
-        from langchain_groq import ChatGroq
-
-        llm: Any = ChatGroq(model=model, api_key=api_key, temperature=0)
-    else:
-        from langchain_google_genai import ChatGoogleGenerativeAI
-
-        llm = ChatGoogleGenerativeAI(model=model, api_key=api_key, temperature=0)
-
-    def judge[T: BaseModel](system: str, user: str, schema: type[T]) -> T:
-        return llm.with_structured_output(schema).invoke([("system", system), ("human", user)])
-
-    return judge
-
-
 # --- Evaluators -----------------------------------------------------------------------------
 
 
@@ -248,9 +197,9 @@ def source_diversity(outputs: dict) -> list[dict]:
     unique, max_share, entropy = diversity(domains)
     comment = f"{len(domains)} cited sources" if domains else "no cited sources"
     return [
-        _result("source_diversity_unique_domains", unique, comment),
-        _result("source_diversity_max_domain_share", max_share, comment),
-        _result("source_diversity_entropy", entropy, comment),
+        result("source_diversity_unique_domains", unique, comment),
+        result("source_diversity_max_domain_share", max_share, comment),
+        result("source_diversity_entropy", entropy, comment),
     ]
 
 
@@ -289,12 +238,12 @@ def _citation_validity(judge: Judge, report: ReportSnapshot) -> dict:
     judged = sum(len(items) for items in per_section)
     total = judged + unfetched
     if total == 0:
-        return _result(key, None, "no citations to check")
+        return result(key, None, "no citations to check")
     try:
         counts = Counter(v for items in per_section if items for v in _judge_support(judge, items))
     except JudgeError as exc:
-        return _failed(key, exc)
-    return _result(
+        return failed(key, exc)
+    return result(
         key,
         counts["supported"] / total,
         f"{counts['supported']}/{total} citations valid ({unfetched} unfetched, "
@@ -310,12 +259,12 @@ def _groundedness(judge: Judge, report: ReportSnapshot) -> dict:
     ]
     total = sum(len(items) for items in per_section)
     if total == 0:
-        return _result(key, None, "no claims to judge")
+        return result(key, None, "no claims to judge")
     try:
         counts = Counter(v for items in per_section if items for v in _judge_support(judge, items))
     except JudgeError as exc:
-        return _failed(key, exc)
-    return _result(
+        return failed(key, exc)
+    return result(
         key,
         counts["supported"] / total,
         f"{counts['supported']}/{total} claims supported ({counts['partial']} partial, "
@@ -326,19 +275,19 @@ def _groundedness(judge: Judge, report: ReportSnapshot) -> dict:
 def _coverage(judge: Judge, report: ReportSnapshot, aspects: list[Aspect]) -> dict:
     key = "coverage"
     if not aspects:
-        return _result(key, None, "no must_cover aspects")
+        return result(key, None, "no must_cover aspects")
     aspect_block = "\n".join(
-        f'<aspect id="{_escape(a.id)}">{_escape(a.description)}</aspect>' for a in aspects
+        f'<aspect id="{escape(a.id)}">{escape(a.description)}</aspect>' for a in aspects
     )
-    user = f"Topic: {_escape(report.topic)}\n\n<aspects>\n{aspect_block}\n</aspects>\n\n"
+    user = f"Topic: {escape(report.topic)}\n\n<aspects>\n{aspect_block}\n</aspects>\n\n"
     user += _report_block(report)
     try:
-        answer = _ask(judge, COVERAGE_PROMPT, user, CoverageAnswer)
-        covered = _by_id([a.id for a in aspects], [(a.id, a.covered) for a in answer.aspects])
+        answer = ask(judge, COVERAGE_PROMPT, user, CoverageAnswer)
+        covered = by_id([a.id for a in aspects], [(a.id, a.covered) for a in answer.aspects])
     except JudgeError as exc:
-        return _failed(key, exc)
+        return failed(key, exc)
     missing = [a.id for a, ok in zip(aspects, covered, strict=True) if not ok]
-    return _result(
+    return result(
         key,
         sum(covered) / len(aspects),
         f"{sum(covered)}/{len(aspects)} aspects covered"
@@ -349,45 +298,27 @@ def _coverage(judge: Judge, report: ReportSnapshot, aspects: list[Aspect]) -> di
 def _readability(judge: Judge, report: ReportSnapshot) -> dict:
     key = "readability"
     try:
-        answer = _ask(judge, READABILITY_PROMPT, _report_block(report), ReadabilityAnswer)
+        answer = ask(judge, READABILITY_PROMPT, _report_block(report), ReadabilityAnswer)
     except JudgeError as exc:
-        return _failed(key, exc)
-    return _result(key, answer.score, answer.reason or None)
+        return failed(key, exc)
+    return result(key, answer.score, answer.reason or None)
 
 
 def _judge_support(judge: Judge, items: list[tuple[str, list[str]]]) -> list[Verdict]:
     """One judge call for a batch of (statement, cited passages); verdicts in item order."""
     ids = [f"c{i}" for i in range(1, len(items) + 1)]
     user = "\n\n".join(
-        f'<item id="{i}">\n<claim>{_escape(sentence)}</claim>\n'
-        + "\n".join(f"<evidence>{_escape(e)}</evidence>" for e in evidence)
+        f'<item id="{i}">\n<claim>{escape(sentence)}</claim>\n'
+        + "\n".join(f"<evidence>{escape(e)}</evidence>" for e in evidence)
         + "\n</item>"
         for i, (sentence, evidence) in zip(ids, items, strict=True)
     )
-    answer = _ask(judge, SUPPORT_PROMPT, user, SupportAnswer)
-    return _by_id(ids, [(j.id, j.verdict) for j in answer.judgements])
-
-
-def _ask[T: BaseModel](judge: Judge, system: str, user: str, schema: type[T]) -> T:
-    try:
-        answer = judge(system, user, schema)
-    except Exception as exc:  # any judge failure scores None, never a pass
-        raise JudgeError(f"{type(exc).__name__}: {exc}") from exc
-    if not isinstance(answer, schema):
-        raise JudgeError("no structured output")
-    return answer
-
-
-def _by_id[V](ids: list[str], answers: list[tuple[str, V]]) -> list[V]:
-    """The answers in `ids` order; exactly one answer per id, or JudgeError."""
-    got = dict(answers)
-    if len(answers) != len(ids) or set(got) != set(ids):
-        raise JudgeError(f"judge answered {len(answers)} ids, expected {len(ids)}")
-    return [got[i] for i in ids]
+    answer = ask(judge, SUPPORT_PROMPT, user, SupportAnswer)
+    return by_id(ids, [(j.id, j.verdict) for j in answer.judgements])
 
 
 def _report_block(report: ReportSnapshot) -> str:
-    body = "\n\n".join(f"## {_escape(s.title)}\n{_escape(s.text)}" for s in report.sections)
+    body = "\n\n".join(f"## {escape(s.title)}\n{escape(s.text)}" for s in report.sections)
     return f"<report>\n{body}\n</report>"
 
 
@@ -398,16 +329,3 @@ def _snapshot(outputs: dict) -> ReportSnapshot:
 def _domain(domain: str) -> str:
     d = domain.strip().lower()
     return d.removeprefix("www.")
-
-
-def _result(key: str, score: float | None, comment: str | None) -> dict:
-    return {"key": key, "score": score, "comment": comment}
-
-
-def _failed(key: str, exc: JudgeError) -> dict:
-    return _result(key, None, f"judge failed: {exc}"[:300])
-
-
-def _escape(text: str) -> str:
-    # Same as the app's writer: a passage can't close its own tag and pose as instructions.
-    return html.escape(text, quote=True)
