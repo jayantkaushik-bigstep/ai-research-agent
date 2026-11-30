@@ -2,28 +2,32 @@
 
 ```
 START → plan_outline → human_outline (pause) → dispatch (Send per section) → section_worker × N
-      → assemble → human_feedback (pause)
-      → done: END · edit_section: re-run its sections · anything else: ask again
+      → assemble → human_feedback (pause) → route_feedback
+      → done: END · unclear: ask again · remove: assemble · edit / replace sources / add: re-run
+        only the target sections
 section_worker: gen_queries → search → read → write → verify   (read with no usable source → END)
 ```
 
 - **Pauses.** `human_outline` and `human_feedback` call `interrupt()`. With a checkpointer the run
   stops there, its state saved, and the caller's job ends (ADR 0003). The next job resumes it with
   `Command(resume=...)` on the same `thread_id`: the approved (possibly edited) outline, or a
-  `FeedbackAction`. LangGraph re-runs an interrupted node from its start on resume, so these nodes
+  `FeedbackRequest`. LangGraph re-runs an interrupted node from its start on resume, so these nodes
   do nothing before `interrupt()` that must not happen twice.
 - **Section workers** run in parallel, one `Send` per target section. Each writes only its own key
   of `sections` and `sources` (merge-by-key reducers), so parallel workers never overwrite each
   other (critical-patterns: parallel `Send` branches).
 - **Edited outline.** Sections removed in the editor leave the state; added ones get an id and,
   when they have no queries, `gen_queries` derives them from the title and subtopics.
-- **Feedback.** `done` ends the run. `edit_section` with explicit `section_ids` (the UI's path)
-  re-runs only those sections, passing each its previous draft and the instructions; every other
-  section is untouched. Other actions go back to `human_feedback` until the router (RP-16)
-  handles them.
+- **Feedback.** `route_feedback` (RP-16) turns the request into a `FeedbackAction`. `done` ends
+  the run; `needs_clarification` pauses again with a question; `remove_section` goes straight to
+  assemble; `edit_section`, `replace_sources` and `add_section` re-run only their target
+  sections. An edit passes the previous draft and the instructions (and a higher passage cap for
+  "more detail"); replacing sources leaves the weak sources' URLs and domains out of the search.
+  Every other section, and every source label, is untouched (Contract 2).
 
 `build_graph(checkpointer)` compiles the graph; `postgres_checkpointer(database_url)` opens the
-`AsyncPostgresSaver` (and creates its tables) for the worker. API names checked against the
+`AsyncPostgresSaver` (and creates its tables) for the worker, with `checkpoint_serde()`, which
+loads back only the state types listed in `state.CHECKPOINT_TYPES`. API names checked against the
 installed langgraph 1.2.24 / langgraph-checkpoint-postgres 3.2.1.
 """
 
@@ -32,21 +36,29 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any, NotRequired, TypedDict
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Checkpointer, Send, interrupt
 from sqlalchemy.engine import make_url
 
 from app.agents.research.nodes.assemble import assemble_report
+from app.agents.research.nodes.feedback import (
+    DETAIL_MAX_PASSAGES,
+    route_feedback,
+    wants_more_detail,
+    weak_sources,
+)
 from app.agents.research.nodes.plan import plan_outline
 from app.agents.research.nodes.read import read_section
 from app.agents.research.nodes.search import search_section
 from app.agents.research.nodes.verify import verify_section
 from app.agents.research.nodes.write import write_section
 from app.agents.research.state import (
+    CHECKPOINT_TYPES,
     Candidate,
     Evidence,
-    FeedbackAction,
+    FeedbackRequest,
     Outline,
     OutlineSection,
     ResearchState,
@@ -67,6 +79,9 @@ class SectionState(TypedDict):
     section: OutlineSection
     previous: NotRequired[SectionDraft]
     instructions: NotRequired[str]
+    max_passages: NotRequired[int]  # read's cap, raised for a "more detail" edit
+    exclude_urls: NotRequired[list[str]]  # search skips these (replace_sources)
+    exclude_domains: NotRequired[list[str]]
     candidates: NotRequired[list[Candidate]]
     evidence: NotRequired[list[Evidence]]
     sections: NotRequired[Annotated[dict[str, SectionDraft], merge_by_key]]
@@ -134,10 +149,18 @@ def human_outline(state: ResearchState) -> dict[str, Any]:
     return {"outline": outline, "sections": stale}
 
 
-def human_feedback(state: ResearchState) -> dict[str, FeedbackAction]:
-    """Pause until the user acts on the report. Resume value: a `FeedbackAction`."""
-    answer = interrupt({"type": "feedback", "report_id": state.get("report_id")})
-    return {"feedback": FeedbackAction.model_validate(answer)}
+def human_feedback(state: ResearchState) -> dict[str, FeedbackRequest]:
+    """Pause until the user acts on the report. Resume value: a `FeedbackRequest`
+    (`{"message", "section_id"?}`, or `{"action": "done"}` to finalize). The pause carries the
+    router's clarification question when the last request was unclear."""
+    answer = interrupt(
+        {
+            "type": "feedback",
+            "report_id": state.get("report_id"),
+            "clarification": state.get("clarification"),
+        }
+    )
+    return {"feedback_request": FeedbackRequest.model_validate(answer)}
 
 
 def _worker_input(state: ResearchState, section: OutlineSection, **extra: Any) -> Send:
@@ -151,22 +174,34 @@ def dispatch_all(state: ResearchState) -> list[Send]:
 
 
 def after_feedback(state: ResearchState) -> str | list[Send]:
+    """Where a routed feedback action goes. Only target sections are re-run (Contract 2)."""
     feedback = state["feedback"]
     if feedback.action == "done":
         return END
-    if feedback.action == "edit_section" and feedback.section_ids:
-        drafts = state.get("sections", {})
-        targets = [s for s in state["outline"].sections if s.id in set(feedback.section_ids)]
-        sends = []
-        for section in targets:
-            extra: dict[str, Any] = {"instructions": feedback.instructions}
+    if feedback.action == "needs_clarification":
+        return "human_feedback"
+    if feedback.action == "remove_section":
+        return "assemble"  # nothing to research: assemble drops the removed sections
+
+    drafts = state.get("sections", {})
+    sources = state.get("sources", {})
+    targets = [s for s in state["outline"].sections if s.id in set(feedback.section_ids)]
+    sends = []
+    for section in targets:
+        extra: dict[str, Any] = {}
+        if feedback.action == "edit_section":
+            extra["instructions"] = feedback.instructions
             if section.id in drafts:
                 extra["previous"] = drafts[section.id]
-            sends.append(_worker_input(state, section, **extra))
-        if sends:
-            return sends
-    # Other actions (add, remove, replace sources, clarification) arrive with the router, RP-16.
-    return "human_feedback"
+            if wants_more_detail(feedback.instructions):
+                extra["max_passages"] = DETAIL_MAX_PASSAGES
+        elif feedback.action == "replace_sources":
+            extra["instructions"] = feedback.instructions
+            if section.id in drafts:
+                urls, domains = weak_sources(drafts[section.id], sources)
+                extra |= {"exclude_urls": urls, "exclude_domains": domains}
+        sends.append(_worker_input(state, section, **extra))
+    return sends or "human_feedback"
 
 
 def build_graph(
@@ -181,13 +216,15 @@ def build_graph(
     graph.add_node("section_worker", build_section_graph())
     graph.add_node("assemble", assemble)
     graph.add_node("human_feedback", human_feedback)
+    graph.add_node("route_feedback", route_feedback)
     graph.add_edge(START, "plan_outline")
     graph.add_edge("plan_outline", "human_outline")
     graph.add_conditional_edges("human_outline", dispatch_all, ["section_worker"])
     graph.add_edge("section_worker", "assemble")
     graph.add_edge("assemble", "human_feedback")
+    graph.add_edge("human_feedback", "route_feedback")
     graph.add_conditional_edges(
-        "human_feedback", after_feedback, ["section_worker", "human_feedback", END]
+        "route_feedback", after_feedback, ["section_worker", "assemble", "human_feedback", END]
     )
     return graph.compile(checkpointer=checkpointer)
 
@@ -197,9 +234,20 @@ def checkpointer_conninfo(database_url: str) -> str:
     return make_url(database_url).set(drivername="postgresql").render_as_string(hide_password=False)
 
 
+def checkpoint_serde() -> JsonPlusSerializer:
+    """LangGraph's serializer, loading back only the research state's own types (and its
+    built-in safe ones). Without an explicit list LangGraph loads any type with a warning that
+    this "will be blocked in a future version", which would stop paused reports resuming after an
+    upgrade; with it, an unexpected type in a checkpoint is never imported. Every checkpointer
+    for this graph must use it."""
+    return JsonPlusSerializer(allowed_msgpack_modules=CHECKPOINT_TYPES)
+
+
 @asynccontextmanager
 async def postgres_checkpointer(database_url: str) -> AsyncIterator[AsyncPostgresSaver]:
     """An `AsyncPostgresSaver` on the app database, its tables created if missing."""
-    async with AsyncPostgresSaver.from_conn_string(checkpointer_conninfo(database_url)) as saver:
+    async with AsyncPostgresSaver.from_conn_string(
+        checkpointer_conninfo(database_url), serde=checkpoint_serde()
+    ) as saver:
         await saver.setup()
         yield saver

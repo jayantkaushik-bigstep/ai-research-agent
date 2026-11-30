@@ -104,6 +104,18 @@ class FeedbackAction(BaseModel):
     ]
     section_ids: list[str] = Field(default_factory=list)
     instructions: str = ""
+    # add_section only: the new section's title and its 0-based place in the outline.
+    title: str = ""
+    position: int | None = Field(default=None, ge=0)
+
+
+class FeedbackRequest(BaseModel):
+    """What the user sent at the feedback pause (RP-16): a change request in their own words,
+    optionally for one section (the UI's per-section box), or `done` to finalize."""
+
+    message: str = ""
+    section_id: str | None = None
+    action: Literal["done"] | None = None
 
 
 class ResearchState(TypedDict, total=False):
@@ -114,4 +126,27 @@ class ResearchState(TypedDict, total=False):
     outline: Outline
     sections: Annotated[dict[str, SectionDraft], merge_by_key]
     sources: Annotated[dict[str, SourceRecord], merge_by_key]
+    feedback_request: FeedbackRequest
     feedback: FeedbackAction
+    # The router's question when it couldn't tell what a request meant; None otherwise.
+    clarification: str | None
+
+
+# Every non-builtin type that can sit in the research graph's state (the parent graph and the
+# section worker), and so in its checkpoints. The checkpointer only loads these back (see
+# `checkpoint_serde` in graph.py): a type missing here would come back from a checkpoint as a
+# plain dict, so a new state model or enum must be added in the same change.
+CHECKPOINT_TYPES: tuple[type, ...] = (
+    OutlineSection,
+    Outline,
+    Evidence,
+    DraftSentence,
+    ClaimVerdict,
+    SectionDraft,
+    Candidate,
+    SourceRecord,
+    FeedbackAction,
+    FeedbackRequest,
+    Verdict,
+    SectionStatus,
+)

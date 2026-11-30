@@ -14,7 +14,7 @@ the section `insufficient_sources`.
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from itertools import chain, zip_longest
 from typing import NotRequired, TypedDict
 from urllib.parse import urlsplit
@@ -33,6 +33,10 @@ RESULTS_PER_QUERY = MAX_CANDIDATES
 class SearchInput(TypedDict):
     section: OutlineSection
     report_id: NotRequired[str]
+    # Set by `replace_sources` feedback (RP-16): weak sources and their domains are not
+    # offered again.
+    exclude_urls: NotRequired[list[str]]
+    exclude_domains: NotRequired[list[str]]
 
 
 async def search_section(state: SearchInput) -> dict[str, list[Candidate]]:
@@ -41,7 +45,11 @@ async def search_section(state: SearchInput) -> dict[str, list[Candidate]]:
     results = await asyncio.gather(
         *(provider.search(query, RESULTS_PER_QUERY) for query in section.queries)
     )
-    candidates = select_candidates(results)
+    candidates = select_candidates(
+        results,
+        exclude_urls=set(state.get("exclude_urls", [])),
+        exclude_domains=set(state.get("exclude_domains", [])),
+    )
     # Ids and counts only: queries and URLs can echo user content (Contract 6).
     logger.info(
         "search: %d candidates from %d queries, report_id=%s section_id=%s",
@@ -53,8 +61,14 @@ async def search_section(state: SearchInput) -> dict[str, list[Candidate]]:
     return {"candidates": candidates}
 
 
-def select_candidates(results: list[list[SearchHit]]) -> list[Candidate]:
-    """Interleave the per-query results, drop duplicates and enforce the domain and total caps."""
+def select_candidates(
+    results: list[list[SearchHit]],
+    *,
+    exclude_urls: Collection[str] = (),
+    exclude_domains: Collection[str] = (),
+) -> list[Candidate]:
+    """Interleave the per-query results, drop duplicates and excluded URLs and domains, and
+    enforce the domain and total caps."""
     seen: set[str] = set()
     per_domain: Counter[str] = Counter()
     candidates: list[Candidate] = []
@@ -64,6 +78,8 @@ def select_candidates(results: list[list[SearchHit]]) -> list[Candidate]:
             continue
         seen.add(url)
         domain = domain_of(url)
+        if url in exclude_urls or domain in exclude_domains:
+            continue
         if per_domain[domain] >= MAX_PER_DOMAIN:
             continue
         per_domain[domain] += 1
