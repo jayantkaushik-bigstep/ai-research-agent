@@ -52,7 +52,7 @@ def test_vendor_sdks_only_in_providers() -> None:
     offenders = {
         str(path.relative_to(APP_DIR)): hits
         for path in _app_modules_outside_providers()
-        if (hits := vendor_imports(path.read_text()))
+        if (hits := vendor_imports(path.read_text(encoding="utf-8")))
     }
     assert offenders == {}
 

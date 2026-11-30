@@ -1,0 +1,288 @@
+"""Chat graph (RP-41): answer questions about one report, only from that report.
+
+```
+START → condense → retrieve → no passages: not_found ─────────────────────┐
+                            → answer → map_citations ──────────────────────┴→ remember → END
+```
+
+One run answers one question. The chat API (RP-42) runs it inline on the chat session's
+`thread_id` with input `{"user_id", "report_id", "question"}` and streams the answer node's
+tokens; the result is `state["answer"]`, a `ChatAnswer` (`content`, `citations`, `not_found`)
+matching the web contract (web/src/api/chat.ts).
+
+- **condense:** with earlier turns, the fast LLM rewrites the question into a standalone one
+  using the last `HISTORY_MESSAGES` messages ("what about its cost?" → "... cost of electric
+  scooters?"). The first question is used as is, with no LLM call. If the rewrite fails, the
+  original question is used: retrieval still works, just less precisely.
+- **retrieve:** `app.kb.retriever.retrieve`, top-5 of this report only, ownership-checked
+  (another user's report raises `ReportNotFound`). The `CHAT_MIN_SCORE` gate lives there: when
+  nothing is close enough it returns no chunks.
+- **not_found** (no passages): "This isn't covered in the report." **The answer LLM is never
+  called**, so an off-topic question costs no answer tokens and can't be answered from the
+  model's own knowledge.
+- **answer:** the strong LLM answers from the passages only, citing them as `[C#]`, or replies
+  `NOT_IN_REPORT`. Passages and the question are delimited untrusted data.
+- **map_citations:** each valid `[C#]` becomes the source labels of that passage (`[S3]`) and a
+  citation (section + label + URL); unknown ids, and passages that cite no source, are stripped.
+  An answer that is `NOT_IN_REPORT`, or that keeps no valid citation, becomes the not-found
+  answer: an uncited claim is never shown (CLAUDE.md Contract 1).
+- **remember / memory:** the question and the shown answer are appended to `messages` on the
+  session's checkpointer thread, which is trimmed to the last `MAX_STORED_MESSAGES`, so memory
+  survives a restart and never grows without bound. Use `chat_checkpoint_serde()` for its saver.
+
+Logs carry ids, counts and outcomes only, never the question, passages or answer (Contract 6).
+"""
+
+import html
+import logging
+import re
+import uuid
+from typing import Annotated, Any, TypedDict
+
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, RemoveMessage
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Checkpointer
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.agents.chat.prompts import ANSWER_PROMPT, CONDENSE_PROMPT, NOT_IN_REPORT
+from app.db.session import get_sessionmaker
+from app.kb.retriever import retrieve as retrieve_chunks
+from app.providers.llm import get_llm
+
+logger = logging.getLogger(__name__)
+
+HISTORY_MESSAGES = 6  # the last 6 turns (messages) condense a follow-up question
+MAX_STORED_MESSAGES = 20  # memory kept per chat session
+NOT_FOUND_TEXT = "This isn't covered in the report."
+
+# A run of adjacent `[C#]` markers (and the space before it), and one marker's number.
+_CITATION_RUN = re.compile(r"(?:\s*\[C\d+\])+")
+_CITATION_ID = re.compile(r"\[C(\d+)\]")
+
+
+class Passage(BaseModel):
+    """A retrieved report chunk, as the answer node sees it. `id` is its `C#` marker."""
+
+    id: str
+    section_id: str
+    section_title: str
+    content: str
+    source_labels: list[str] = Field(default_factory=list)
+    urls: list[str] = Field(default_factory=list)
+    score: float
+
+
+class Citation(BaseModel):
+    section_id: str
+    section_title: str
+    source_label: str
+    source_url: str
+
+
+class ChatAnswer(BaseModel):
+    content: str
+    citations: list[Citation] = Field(default_factory=list)
+    not_found: bool = False
+
+
+NOT_FOUND = ChatAnswer(content=NOT_FOUND_TEXT, not_found=True)
+
+# Every non-builtin type in the chat state (messages are on LangGraph's built-in safe list).
+CHAT_CHECKPOINT_TYPES: tuple[type, ...] = (Passage, Citation, ChatAnswer)
+
+
+class ChatState(TypedDict, total=False):
+    user_id: str
+    report_id: str
+    question: str
+    messages: Annotated[list[AnyMessage], add_messages]
+    standalone: str
+    passages: list[Passage]
+    draft: str
+    answer: ChatAnswer
+
+
+# ---------------------------------------------------------------- pure helpers
+
+
+def _escape(text: str) -> str:
+    return html.escape(text, quote=True)
+
+
+def history_block(messages: list[AnyMessage]) -> str:
+    lines = []
+    for message in messages[-HISTORY_MESSAGES:]:
+        role = "User" if message.type == "human" else "Assistant"
+        lines.append(f"{role}: {_escape(str(message.content))}")
+    return "\n".join(lines)
+
+
+def passages_block(passages: list[Passage]) -> str:
+    return "\n".join(
+        f'<passage id="{p.id}" section="{_escape(p.section_title)}">{_escape(p.content)}</passage>'
+        for p in passages
+    )
+
+
+def map_citations(draft: str, passages: list[Passage]) -> ChatAnswer:
+    """`[C#]` → source labels and citations; invalid ones stripped; uncited → not found."""
+    text = draft.strip()
+    if not text or NOT_IN_REPORT in text:
+        return NOT_FOUND
+    by_id = {p.id: p for p in passages}
+    citations: dict[tuple[str, str], Citation] = {}
+
+    def replace(group: re.Match[str]) -> str:
+        """One run of adjacent markers (`[C1][C3]`) → its unique source labels (`[S1][S4]`)."""
+        labels: list[str] = []
+        for number in _CITATION_ID.findall(group.group(0)):
+            passage = by_id.get(f"C{number}")
+            if passage is None:
+                continue  # an id the model wasn't given
+            # Only labels with a URL become markers, so every marker has a citation to show.
+            for label, url in zip(passage.source_labels, passage.urls, strict=False):
+                citations.setdefault(
+                    (passage.section_id, label),
+                    Citation(
+                        section_id=passage.section_id,
+                        section_title=passage.section_title,
+                        source_label=label,
+                        source_url=url,
+                    ),
+                )
+                if label not in labels:
+                    labels.append(label)
+        return " " + "".join(f"[{label}]" for label in labels) if labels else ""
+
+    content = _CITATION_RUN.sub(replace, text).strip()
+    if not citations:
+        return NOT_FOUND  # no valid citation left: never show an uncited answer
+    return ChatAnswer(content=content, citations=list(citations.values()))
+
+
+# ---------------------------------------------------------------- nodes
+
+
+async def condense(state: ChatState, config: RunnableConfig) -> dict[str, Any]:
+    question = state["question"].strip()
+    history = state.get("messages", [])
+    standalone = question
+    if history:
+        chain = CONDENSE_PROMPT | get_llm("fast") | StrOutputParser()
+        try:
+            rewritten = await chain.ainvoke(
+                {"history": history_block(history), "question": _escape(question)}, config
+            )
+            standalone = rewritten.strip() or question
+        except Exception as exc:  # noqa: BLE001 - a failed rewrite falls back to the question
+            logger.warning(
+                "chat condense failed (%s), using the question as is, report_id=%s",
+                type(exc).__name__,
+                state.get("report_id"),
+            )
+    return {"standalone": standalone, "passages": [], "draft": ""}
+
+
+async def retrieve(state: ChatState, config: RunnableConfig) -> dict[str, list[Passage]]:
+    configurable = config.get("configurable", {})
+    sessionmaker: async_sessionmaker[AsyncSession] = (
+        configurable.get("sessionmaker") or get_sessionmaker()
+    )
+    async with sessionmaker() as session:
+        chunks = await retrieve_chunks(
+            session,
+            uuid.UUID(state["user_id"]),
+            uuid.UUID(state["report_id"]),
+            state["standalone"],
+            embedder=configurable.get("embedder"),
+        )
+    passages = [
+        Passage(
+            id=f"C{i}",
+            section_id=str(chunk.section_id),
+            section_title=chunk.section_title,
+            content=chunk.content,
+            source_labels=chunk.source_labels,
+            urls=chunk.urls,
+            score=chunk.score,
+        )
+        for i, chunk in enumerate(chunks, start=1)
+    ]
+    return {"passages": passages}
+
+
+def _has_passages(state: ChatState) -> str:
+    return "answer" if state.get("passages") else "not_found"
+
+
+def not_found(state: ChatState) -> dict[str, ChatAnswer]:
+    return {"answer": NOT_FOUND}
+
+
+async def answer(state: ChatState, config: RunnableConfig) -> dict[str, str]:
+    chain = ANSWER_PROMPT | get_llm("strong") | StrOutputParser()
+    draft = await chain.ainvoke(
+        {
+            "passages": passages_block(state["passages"]),
+            "question": _escape(state["standalone"]),
+        },
+        config,  # passes the caller's callbacks on, so the API can stream these tokens
+    )
+    return {"draft": draft}
+
+
+def cite(state: ChatState) -> dict[str, ChatAnswer]:
+    return {"answer": map_citations(state.get("draft", ""), state.get("passages", []))}
+
+
+def remember(state: ChatState) -> dict[str, list[AnyMessage]]:
+    """Append this turn to memory and drop the oldest messages beyond MAX_STORED_MESSAGES."""
+    result = state["answer"]
+    stored = state.get("messages", [])
+    excess = len(stored) + 2 - MAX_STORED_MESSAGES
+    removals = [RemoveMessage(id=m.id) for m in stored[: max(0, excess)]]
+    logger.info(
+        "chat answered report_id=%s not_found=%s citations=%d passages=%d",
+        state.get("report_id"),
+        result.not_found,
+        len(result.citations),
+        len(state.get("passages", [])),
+    )
+    return {
+        "messages": [
+            *removals,
+            HumanMessage(content=state["question"].strip()),
+            AIMessage(content=result.content),
+        ]
+    }
+
+
+def build_chat_graph(checkpointer: Checkpointer = None) -> CompiledStateGraph:
+    """The chat graph. Memory needs a checkpointer using `chat_checkpoint_serde()`."""
+    graph = StateGraph(ChatState)
+    graph.add_node("condense", condense)
+    graph.add_node("retrieve", retrieve)
+    graph.add_node("not_found", not_found)
+    graph.add_node("answer", answer)
+    graph.add_node("map_citations", cite)
+    graph.add_node("remember", remember)
+    graph.add_edge(START, "condense")
+    graph.add_edge("condense", "retrieve")
+    graph.add_conditional_edges("retrieve", _has_passages, ["answer", "not_found"])
+    graph.add_edge("answer", "map_citations")
+    graph.add_edge("map_citations", "remember")
+    graph.add_edge("not_found", "remember")
+    graph.add_edge("remember", END)
+    return graph.compile(checkpointer=checkpointer)
+
+
+def chat_checkpoint_serde() -> JsonPlusSerializer:
+    """LangGraph's serializer loading back only the chat state's types (as `checkpoint_serde`
+    does for the research graph): no "will be blocked" warning, no unexpected type imported."""
+    return JsonPlusSerializer(allowed_msgpack_modules=CHAT_CHECKPOINT_TYPES)

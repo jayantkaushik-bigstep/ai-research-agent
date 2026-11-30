@@ -52,4 +52,37 @@ graph TD;
 	classDef first fill-opacity:0
 	classDef last fill:#bfb6fc
 ```
+
+### Chat graph
+
+One run answers one question on the chat session's checkpointer thread. With no
+passage close enough, `not_found` answers without calling the answer LLM.
+
+```mermaid
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	condense(condense)
+	retrieve(retrieve)
+	not_found(not_found)
+	answer(answer)
+	map_citations(map_citations)
+	remember(remember)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> condense;
+	answer --> map_citations;
+	condense --> retrieve;
+	map_citations --> remember;
+	not_found --> remember;
+	retrieve -.-> answer;
+	retrieve -.-> not_found;
+	remember --> __end__;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc
+```
 <!-- graphs:end -->
