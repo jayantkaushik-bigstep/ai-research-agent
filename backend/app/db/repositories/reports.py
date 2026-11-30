@@ -8,20 +8,27 @@ version stays intact.
 The worker reads the report (`get_report`), moves its status (`set_status`), and holds
 `try_lock_run` for a whole job so two jobs never drive one report's graph at the same time.
 
+The reports API (RP-21) creates, lists, reads and deletes reports (`create_report`,
+`list_reports`, the `report_*` readers, `delete_report`) and marks a section `drafting` when a
+change request for it is accepted (`set_section_status`).
+
 Every entry point on user data takes `user_id` and only touches a report that user owns
 (Contract 3).
 """
 
 import uuid
 from dataclasses import dataclass, field
+from typing import Any
 
 from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
+    ChatSession,
     Claim,
     ClaimVerdict,
+    PipelineVersion,
     Report,
     ReportStatus,
     Section,
@@ -71,6 +78,195 @@ class SectionRow:
     change_request: str | None
     source_urls: list[str] = field(default_factory=list)
     claims: list[ClaimRow] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class ClaimView:
+    """A claim of a section's current version, with its source's label."""
+
+    id: uuid.UUID
+    section_id: uuid.UUID
+    sentence: str
+    source_label: str
+    verdict: ClaimVerdict
+    note: str | None
+
+
+async def create_report(
+    session: AsyncSession, user_id: uuid.UUID, topic: str, pipeline_version: PipelineVersion
+) -> Report:
+    """Insert a `queued` report for the user; its checkpoint thread is its own id. The caller
+    commits."""
+    report_id = uuid.uuid4()
+    stmt = (
+        insert(Report)
+        .values(
+            id=report_id,
+            user_id=user_id,
+            topic=topic,
+            thread_id=report_id.hex,
+            pipeline_version=pipeline_version,
+            status=ReportStatus.queued,
+        )
+        .returning(Report)
+    )
+    return (await session.execute(stmt)).scalar_one()
+
+
+async def list_reports(session: AsyncSession, user_id: uuid.UUID) -> list[Report]:
+    """The user's reports, newest first."""
+    stmt = (
+        select(Report)
+        .where(Report.user_id == user_id)
+        .order_by(Report.created_at.desc(), Report.id)
+    )
+    return list((await session.scalars(stmt)).all())
+
+
+async def delete_report(session: AsyncSession, user_id: uuid.UUID, report_id: uuid.UUID) -> bool:
+    """Delete the user's report; its sections, versions, sources, claims, analyses, `kb_chunks`,
+    chats and run events go with it (ON DELETE CASCADE). LangGraph checkpoint threads are not
+    rows of these tables: the caller deletes them (`chat_thread_ids` lists the chats' threads).
+    Returns False if the report isn't theirs. The caller commits."""
+    stmt = (
+        delete(Report).where(Report.id == report_id, Report.user_id == user_id).returning(Report.id)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none() is not None
+
+
+async def chat_thread_ids(
+    session: AsyncSession, user_id: uuid.UUID, report_id: uuid.UUID
+) -> list[str]:
+    """Checkpoint threads of the user's chat sessions about the report."""
+    stmt = select(ChatSession.thread_id).where(
+        ChatSession.report_id == report_id, ChatSession.user_id == user_id
+    )
+    return list((await session.scalars(stmt)).all())
+
+
+async def report_sections(
+    session: AsyncSession, user_id: uuid.UUID, report_id: uuid.UUID
+) -> list[Section]:
+    """The user's report's sections in outline order (empty for another user's report)."""
+    stmt = (
+        select(Section)
+        .join(Report, Report.id == Section.report_id)
+        .where(Section.report_id == report_id, Report.user_id == user_id)
+        .order_by(Section.position)
+    )
+    return list((await session.scalars(stmt)).all())
+
+
+def _by_label() -> tuple[Any, Any]:
+    # Labels are `S<n>`: shorter first, then by text, sorts S2 before S10.
+    return func.length(Source.label), Source.label
+
+
+async def report_sources(
+    session: AsyncSession, user_id: uuid.UUID, report_id: uuid.UUID
+) -> list[Source]:
+    """The report's labelled sources (only fetched, cited pages get a label), by label number."""
+    stmt = (
+        select(Source)
+        .join(Report, Report.id == Source.report_id)
+        .where(
+            Source.report_id == report_id,
+            Report.user_id == user_id,
+            Source.label.is_not(None),
+        )
+        .order_by(*_by_label())
+    )
+    return list((await session.scalars(stmt)).all())
+
+
+async def report_section_labels(
+    session: AsyncSession, user_id: uuid.UUID, report_id: uuid.UUID
+) -> dict[uuid.UUID, list[str]]:
+    """section id → labels of the sources it cites (`section_sources`), by label number."""
+    stmt = (
+        select(SectionSource.section_id, Source.label)
+        .join(Source, Source.id == SectionSource.source_id)
+        .join(Report, Report.id == Source.report_id)
+        .where(
+            Source.report_id == report_id,
+            Report.user_id == user_id,
+            Source.label.is_not(None),
+        )
+        .order_by(SectionSource.section_id, *_by_label())
+    )
+    labels: dict[uuid.UUID, list[str]] = {}
+    for section_id, label in await session.execute(stmt):
+        labels.setdefault(section_id, []).append(label)
+    return labels
+
+
+async def report_claims(
+    session: AsyncSession, user_id: uuid.UUID, report_id: uuid.UUID
+) -> list[ClaimView]:
+    """Claims of each section's current version, in the order their sentences appear."""
+    stmt = (
+        select(
+            Claim.id,
+            Claim.section_id,
+            Claim.sentence,
+            Source.label,
+            Claim.verdict,
+            Claim.note,
+        )
+        .join(Section, Section.id == Claim.section_id)
+        .join(Source, Source.id == Claim.source_id)
+        .join(Report, Report.id == Section.report_id)
+        .where(
+            Section.report_id == report_id,
+            Report.user_id == user_id,
+            Claim.section_version == Section.version,
+            Source.label.is_not(None),
+        )
+        .order_by(Section.position, func.strpos(Section.content, Claim.sentence), Claim.id)
+    )
+    return [ClaimView(*row) for row in await session.execute(stmt)]
+
+
+async def section_versions(
+    session: AsyncSession, user_id: uuid.UUID, report_id: uuid.UUID, section_id: uuid.UUID
+) -> list[SectionVersion] | None:
+    """The section's versions, oldest first; None if it isn't a section of the user's report."""
+    owned = await session.scalar(
+        select(Section.id)
+        .join(Report, Report.id == Section.report_id)
+        .where(Section.id == section_id, Section.report_id == report_id, Report.user_id == user_id)
+    )
+    if owned is None:
+        return None
+    stmt = (
+        select(SectionVersion)
+        .where(SectionVersion.section_id == section_id)
+        .order_by(SectionVersion.version)
+    )
+    return list((await session.scalars(stmt)).all())
+
+
+async def set_section_status(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    report_id: uuid.UUID,
+    section_id: uuid.UUID,
+    status: SectionStatus,
+) -> bool:
+    """Set the status of a section of the user's report. False if it isn't one. The caller
+    commits."""
+    owned = select(Report.id).where(Report.id == report_id, Report.user_id == user_id)
+    stmt = (
+        update(Section)
+        .where(
+            Section.id == section_id,
+            Section.report_id == report_id,
+            Section.report_id.in_(owned.scalar_subquery()),
+        )
+        .values(status=status)
+        .returning(Section.id)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none() is not None
 
 
 async def get_report(

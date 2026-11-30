@@ -8,6 +8,7 @@ Checked **before** work is enqueued, so abuse is refused up front instead of fai
 - `consume_feedback_round(session, user_id, report_id)`: counts one feedback round against
   `FEEDBACK_PER_REPORT`; raises `QuotaExceeded` (no reset) or `ReportNotFound` (also for another
   user's report, so its existence isn't revealed).
+- `reports_today(session, user_id)`: today's report count, the cap and the reset time (read only).
 - `check_llm_budget(session)`: raises `QuotaExceeded` when today's LLM calls across all users
   reached `LLM_CALLS_PER_DAY`. `record_llm_calls()` is how the worker adds to that total.
 
@@ -88,6 +89,20 @@ async def consume(
     if used is None:
         raise QuotaExceeded(kind, cap, next_reset(now))
     return used
+
+
+async def reports_today(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    *,
+    settings: Settings | None = None,
+    now: datetime | None = None,
+) -> tuple[int, int, datetime]:
+    """(reports created today, the daily cap, when it resets) for the dashboard."""
+    s = settings or get_settings()
+    now = _now(now)
+    used = await usage.daily_count(session, user_id, utc_day(now), "reports")
+    return used, s.reports_per_day, next_reset(now)
 
 
 async def consume_feedback_round(

@@ -5,7 +5,7 @@ import uuid
 from sqlalchemy import Connection, insert
 from sqlalchemy.engine import make_url
 
-from app.db.models import PipelineVersion, Report, Section, Source, User
+from app.db.models import PipelineVersion, Report, ReportStatus, Section, Source, User
 
 
 def assert_is_test_database(url: str) -> None:
@@ -25,23 +25,43 @@ def add_user(
     return conn.execute(insert(User).values(**values).returning(User.id)).scalar_one()
 
 
-def add_report(conn: Connection, user_id: uuid.UUID) -> uuid.UUID:
+def add_report(
+    conn: Connection,
+    user_id: uuid.UUID,
+    *,
+    status: ReportStatus = ReportStatus.queued,
+    topic: str = "Electric two-wheelers in India",
+) -> uuid.UUID:
     return conn.execute(
         insert(Report)
         .values(
             user_id=user_id,
-            topic="Electric two-wheelers in India",
+            topic=topic,
             thread_id=uuid.uuid4().hex,
             pipeline_version=PipelineVersion.v2,
+            status=status,
         )
         .returning(Report.id)
     ).scalar_one()
 
 
-def add_section(conn: Connection, report_id: uuid.UUID, position: int = 0) -> uuid.UUID:
+def add_section(
+    conn: Connection,
+    report_id: uuid.UUID,
+    position: int = 0,
+    *,
+    content: str = "",
+    version: int = 1,
+) -> uuid.UUID:
     return conn.execute(
         insert(Section)
-        .values(report_id=report_id, position=position, title=f"Section {position}")
+        .values(
+            report_id=report_id,
+            position=position,
+            title=f"Section {position}",
+            content=content,
+            version=version,
+        )
         .returning(Section.id)
     ).scalar_one()
 

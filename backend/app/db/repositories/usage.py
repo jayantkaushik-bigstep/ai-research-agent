@@ -43,6 +43,15 @@ async def increment_daily_capped(
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
+async def daily_count(
+    session: AsyncSession, user_id: uuid.UUID, day: date, counter: DailyCounter
+) -> int:
+    """The user's counter for `day` (0 when nothing was counted yet)."""
+    column = Usage.__table__.c[counter]
+    stmt = select(column).where(Usage.user_id == user_id, Usage.day == day)
+    return (await session.execute(stmt)).scalar_one_or_none() or 0
+
+
 async def increment_feedback_rounds_capped(
     session: AsyncSession, user_id: uuid.UUID, report_id: uuid.UUID, cap: int
 ) -> int | None:

@@ -26,8 +26,9 @@ section_worker: gen_queries → search → read → write → verify   (read wit
   Every other section, and every source label, is untouched (Contract 2).
 
 `build_graph(checkpointer)` compiles the graph; `postgres_checkpointer(database_url)` opens the
-`AsyncPostgresSaver` (and creates its tables) for the worker, with `checkpoint_serde()`, which
-loads back only the state types listed in `state.CHECKPOINT_TYPES`. API names checked against the
+`AsyncPostgresSaver` (and creates its tables) for the worker, with `checkpoint_serde()` (defined in
+`state.py`, so the API can read checkpoints without importing the nodes), which loads back only
+the state types listed in `state.CHECKPOINT_TYPES`. API names checked against the
 installed langgraph 1.2.24 / langgraph-checkpoint-postgres 3.2.1.
 """
 
@@ -55,7 +56,6 @@ from app.agents.research.nodes.search import search_section
 from app.agents.research.nodes.verify import verify_section
 from app.agents.research.nodes.write import write_section
 from app.agents.research.state import (
-    CHECKPOINT_TYPES,
     Candidate,
     Evidence,
     FeedbackRequest,
@@ -64,6 +64,7 @@ from app.agents.research.state import (
     ResearchState,
     SectionDraft,
     SourceRecord,
+    checkpoint_serde,
     merge_by_key,
 )
 from app.db.models import SectionStatus
@@ -232,15 +233,6 @@ def build_graph(
 def checkpointer_conninfo(database_url: str) -> str:
     """The app's SQLAlchemy URL (`postgresql+psycopg://…`) as a plain libpq connection string."""
     return make_url(database_url).set(drivername="postgresql").render_as_string(hide_password=False)
-
-
-def checkpoint_serde() -> JsonPlusSerializer:
-    """LangGraph's serializer, loading back only the research state's own types (and its
-    built-in safe ones). Without an explicit list LangGraph loads any type with a warning that
-    this "will be blocked in a future version", which would stop paused reports resuming after an
-    upgrade; with it, an unexpected type in a checkpoint is never imported. Every checkpointer
-    for this graph must use it."""
-    return JsonPlusSerializer(allowed_msgpack_modules=CHECKPOINT_TYPES)
 
 
 @asynccontextmanager

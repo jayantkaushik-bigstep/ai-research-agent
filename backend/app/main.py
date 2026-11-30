@@ -1,8 +1,10 @@
 """FastAPI app shell (RP-22): lifespan resources, health/readiness, request ids and errors.
 
 - Lifespan opens the database engine (and a session factory on it), the LangGraph Postgres
-  checkpointer (creating its tables with `setup()`), a Redis client and the run event bus, and
-  closes them on shutdown. They live on `app.state`.
+  checkpointer (creating its tables with `setup()`), a Redis client, the run event bus and the
+  worker job queue (arq, on the same Redis connections), and closes them on shutdown. They live
+  on `app.state`, with the settings. The checkpointer loads research checkpoints back with the
+  research graph's serializer (the reports API reads paused reports' outline and question).
 - `/api/health` is liveness only; `/api/ready` pings Postgres and Redis and returns 503 when
   either is down.
 - Every request gets an id (a valid incoming `X-Request-ID`, or a new one). It is echoed in the
@@ -23,6 +25,7 @@ from datetime import UTC, datetime
 from http import HTTPStatus
 
 import redis.asyncio as aioredis
+from arq.connections import ArqRedis
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -32,13 +35,15 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.api import routes_events
+from app.agents.research.state import checkpoint_serde
+from app.api import routes_events, routes_reports
 from app.config import Settings, get_settings
 from app.db.session import open_checkpointer
 from app.events.bus import EventBus
 from app.logs import configure_logging, request_id_var
 from app.quota import QuotaExceeded, ReportNotFound
 from app.schemas.system import ErrorBody, Health, QuotaErrorBody, Readiness
+from app.worker.queue import ArqJobQueue
 
 logger = logging.getLogger("app")
 access_logger = logging.getLogger("app.access")
@@ -160,13 +165,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             socket_connect_timeout=_REDIS_TIMEOUT_S,
         )
         try:
-            async with open_checkpointer(cfg.database_url) as checkpointer:
+            async with open_checkpointer(
+                cfg.database_url, serde=checkpoint_serde()
+            ) as checkpointer:
                 sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
+                app.state.settings = cfg
                 app.state.engine = engine
                 app.state.sessionmaker = sessionmaker
                 app.state.redis = redis
                 app.state.events = EventBus(sessionmaker, redis)
                 app.state.checkpointer = checkpointer
+                # Shares the Redis client's connection pool (closed with the client).
+                app.state.jobs = ArqJobQueue(ArqRedis(connection_pool=redis.connection_pool))
                 logger.info("API started", extra={"env": cfg.env})
                 yield
         finally:
@@ -189,6 +199,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(QuotaExceeded, _quota_exceeded)
     app.add_exception_handler(ReportNotFound, _not_found)
     app.include_router(routes_events.router)
+    app.include_router(routes_reports.router)
 
     @app.get("/api/health", response_model=Health, tags=["system"])
     async def health() -> Health:

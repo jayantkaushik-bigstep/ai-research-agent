@@ -7,6 +7,7 @@ add their own entry and a re-run section replaces only its own key (CLAUDE.md Co
 import uuid
 from typing import Annotated, Literal, TypedDict
 
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from pydantic import BaseModel, Field
 
 from app.db.models import ClaimVerdict as Verdict
@@ -134,7 +135,7 @@ class ResearchState(TypedDict, total=False):
 
 # Every non-builtin type that can sit in the research graph's state (the parent graph and the
 # section worker), and so in its checkpoints. The checkpointer only loads these back (see
-# `checkpoint_serde` in graph.py): a type missing here would come back from a checkpoint as a
+# `checkpoint_serde` below): a type missing here would come back from a checkpoint as a
 # plain dict, so a new state model or enum must be added in the same change.
 CHECKPOINT_TYPES: tuple[type, ...] = (
     OutlineSection,
@@ -150,3 +151,13 @@ CHECKPOINT_TYPES: tuple[type, ...] = (
     Verdict,
     SectionStatus,
 )
+
+
+def checkpoint_serde() -> JsonPlusSerializer:
+    """LangGraph's serializer, loading back only the research state's own types (and its
+    built-in safe ones). Without an explicit list LangGraph loads any type with a warning that
+    this "will be blocked in a future version", which would stop paused reports resuming after an
+    upgrade; with it, an unexpected type in a checkpoint is never imported. Every checkpointer
+    for this graph must use it, including the API's, which reads paused reports' checkpoints.
+    Lives here rather than in graph.py so the API can use it without importing the nodes."""
+    return JsonPlusSerializer(allowed_msgpack_modules=CHECKPOINT_TYPES)
