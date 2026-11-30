@@ -1,0 +1,10 @@
+# The dev image copies only pyproject.toml and uv.lock; keep everything else (secrets, local
+# venvs, caches) out of the build context anyway.
+.env
+.env.*
+.venv/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+.ruff_cache/
+data/

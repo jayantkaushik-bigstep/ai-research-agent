@@ -1,0 +1,35 @@
+# Development image for the API and worker (RP-53), used by deploy/docker-compose.yml.
+# Holds only the Python dependencies: the source is bind-mounted at /repo/backend at run time
+# (so uvicorn --reload sees edits) and settings come from the repo-root .env through compose.
+# Nothing from .env is baked in. Not a production image.
+FROM python:3.12-slim
+
+# Same uv version as CI (.github/workflows/ci.yml).
+COPY --from=ghcr.io/astral-sh/uv:0.13.1 /uv /uvx /bin/
+
+# The venv lives outside the mounted source dir, so the bind mount can't hide it and a host
+# backend/.venv (macOS wheels) never leaks in. PYTHONPATH makes `app` importable for every
+# entry point (uvicorn, alembic, arq). No .pyc files are written into the mounted source.
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=0 \
+    PATH=/opt/venv/bin:$PATH \
+    PYTHONPATH=/repo/backend \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+RUN useradd --create-home --uid 1000 app \
+    && mkdir -p /opt/venv /repo/backend \
+    && chown app:app /opt/venv /repo/backend
+
+USER app
+WORKDIR /repo/backend
+
+# Dependencies only (the project itself is the mounted source). --locked fails the build when
+# uv.lock is out of date with pyproject.toml. Dev tools are included so tests can run in here.
+COPY --chown=app:app pyproject.toml uv.lock ./
+# No BuildKit cache mount, so the image also builds with the legacy builder.
+RUN uv sync --locked --no-install-project --no-cache
+
+EXPOSE 8000
