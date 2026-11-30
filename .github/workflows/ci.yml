@@ -1,0 +1,125 @@
+# CI for every pull request (including PRs stacked on other branches) and every push to main.
+# Mirrors the local commands: `make lint`, `make test`, the eval tests and the gitleaks hook.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.13.1"
+
+jobs:
+  backend:
+    name: Backend (lint, import contracts, tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: researchpilot
+          POSTGRES_PASSWORD: researchpilot
+          POSTGRES_DB: researchpilot_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U researchpilot -d researchpilot_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Synthetic credentials for the throwaway service containers above.
+      TEST_DATABASE_URL: postgresql+psycopg://researchpilot:researchpilot@127.0.0.1:5432/researchpilot_test
+      TEST_REDIS_URL: redis://127.0.0.1:6379/0
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      # --locked fails if uv.lock is out of date with pyproject.toml (e.g. after a bad merge).
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run lint-imports
+      # Includes tests/db/test_migrations.py: upgrade -> downgrade -> upgrade on a real database.
+      - run: uv run pytest
+
+  eval:
+    name: Eval datasets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: eval
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: eval/uv.lock
+      - run: uv sync --locked
+      - run: uvx ruff check .
+      - run: uvx ruff format --check .
+      - run: uv run pytest
+      - run: uv run python upload_datasets.py --dry-run
+
+  web:
+    name: Web (lint, tests, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      # The web app arrives with RP-23. Until web/package-lock.json exists, this job only checks
+      # out and passes, so it can already be a required check.
+      - id: present
+        run: |
+          if [ -f web/package-lock.json ]; then echo "web=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.present.outputs.web == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - if: steps.present.outputs.web == 'true'
+        working-directory: web
+        run: npm ci
+      - if: steps.present.outputs.web == 'true'
+        working-directory: web
+        run: npm run lint
+      - if: steps.present.outputs.web == 'true'
+        working-directory: web
+        run: npm test
+      - if: steps.present.outputs.web == 'true'
+        working-directory: web
+        run: npm run build
+
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # scan the whole history, not just the tip
+      # Same gitleaks version as the pre-commit hook (.pre-commit-config.yaml).
+      - run: >-
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1
+          git /repo --redact --verbose --exit-code 1
