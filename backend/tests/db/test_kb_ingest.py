@@ -7,13 +7,12 @@ report is ignored (Contract 3).
 """
 
 import uuid
-from collections.abc import AsyncIterator
 
 import pytest
-from sqlalchemy import Engine, delete, insert, select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy import insert, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db.models import KbChunk, PipelineVersion, Report, Section, Source, User
+from app.db.models import KbChunk, PipelineVersion, Report, Section, Source
 from app.kb.chunking import CHUNK_SIZE, MARKER
 from app.kb.ingest import ingest_report
 from app.providers.embeddings import FakeEmbedder
@@ -24,27 +23,9 @@ def prose(topic: str, sentences: int) -> str:
 
 
 @pytest.fixture
-async def sessions(engine: Engine, database_url: str) -> AsyncIterator[async_sessionmaker]:
-    """Async sessions on the migrated test database (`engine` runs the migrations)."""
-    async_engine = create_async_engine(database_url)
-    yield async_sessionmaker(async_engine, expire_on_commit=False)
-    await async_engine.dispose()
-
-
-@pytest.fixture
-async def user(sessions: async_sessionmaker) -> AsyncIterator[uuid.UUID]:
+def user(users: list[uuid.UUID]) -> uuid.UUID:
     """A committed user, removed (with reports, sections and chunks) afterwards."""
-    async with sessions() as s:
-        user_id = await s.scalar(
-            insert(User)
-            .values(email=f"kb-{uuid.uuid4().hex[:8]}@example.test", password_hash="x")
-            .returning(User.id)
-        )
-        await s.commit()
-    yield user_id
-    async with sessions() as s:
-        await s.execute(delete(User).where(User.id == user_id))
-        await s.commit()
+    return users[0]
 
 
 async def _report(

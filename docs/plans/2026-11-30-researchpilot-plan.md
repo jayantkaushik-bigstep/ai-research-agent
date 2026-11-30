@@ -590,7 +590,11 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 
 **T40. Retriever**
 - Create: `app/kb/retriever.py`: pgvector cosine (`<=>`) top-k=5, **filtered by report_id (which belongs to the user)**, returning scores; uses the HNSW index.
-- Tests: isolation between two users' reports; ordering; threshold
+- As built (RP-40):
+  - SQL in `app/db/repositories/kb.py`. The query checks ownership itself (`EXISTS` on `reports.user_id`); an unknown or foreign report raises `ReportNotFound` (404).
+  - Score is cosine similarity (`1 - distance`). The `CHAT_MIN_SCORE` gate lives in the retriever: if the best chunk is below it, the result is empty; otherwise the full top-k returns. T41's gate is "no chunks".
+  - Index: the query keeps the `ORDER BY embedding <=> q LIMIT k` shape, so HNSW is usable. For one report the planner normally picks the `report_id` B-tree plus an exact sort. pgvector filters after the HNSW scan (`ef_search` 40), so the query sets `hnsw.iterative_scan = strict_order` (pgvector ≥ 0.8) per transaction.
+- Tests: isolation between two users' reports; ordering; threshold; k above the chunk count; empty KB; several sections; the HNSW plan still fills k under the report filter
 - Deps: T39 · Completeness 9/10
 
 **T41. Chat graph**

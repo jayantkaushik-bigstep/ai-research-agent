@@ -2,16 +2,15 @@
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import Engine, delete, insert, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy import insert, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app import quota
 from app.config import Settings
-from app.db.models import PipelineVersion, Report, Usage, User
+from app.db.models import PipelineVersion, Report, Usage
 from app.quota import QuotaExceeded, ReportNotFound
 
 NOON = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
@@ -22,35 +21,6 @@ MIDNIGHT_AFTER_NOON = datetime(2026, 12, 1, tzinfo=UTC)
 
 def make(**caps: int) -> Settings:
     return Settings(_env_file=None, **caps)
-
-
-@pytest.fixture
-async def sessions(engine: Engine, database_url: str) -> AsyncIterator[async_sessionmaker]:
-    """Async sessions on the migrated test database (`engine` runs the migrations)."""
-    async_engine = create_async_engine(database_url)
-    yield async_sessionmaker(async_engine, expire_on_commit=False)
-    await async_engine.dispose()
-
-
-async def _new_user(sessions: async_sessionmaker) -> uuid.UUID:
-    async with sessions() as s:
-        user_id = await s.scalar(
-            insert(User)
-            .values(email=f"quota-{uuid.uuid4().hex[:8]}@example.test", password_hash="x")
-            .returning(User.id)
-        )
-        await s.commit()
-    return user_id
-
-
-@pytest.fixture
-async def users(sessions: async_sessionmaker) -> AsyncIterator[list[uuid.UUID]]:
-    """Two committed users, removed (with everything under them) afterwards."""
-    ids = [await _new_user(sessions), await _new_user(sessions)]
-    yield ids
-    async with sessions() as s:
-        await s.execute(delete(User).where(User.id.in_(ids)))
-        await s.commit()
 
 
 async def _new_report(sessions: async_sessionmaker, user_id: uuid.UUID) -> uuid.UUID:
