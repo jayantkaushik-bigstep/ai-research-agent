@@ -1,6 +1,6 @@
 import { api } from "./baseApi";
 
-// Report list, creation, deletion and the daily quota (RP-25).
+// Report list, creation, deletion and the daily quota (RP-25), and one report's view (RP-28).
 //
 // These types mirror what the reports API (RP-21) and quotas (RP-18) will return; the status
 // values match `ReportStatus` in backend/app/db/models.py. Switch to the generated types in
@@ -57,6 +57,63 @@ export function isActive(status: ReportStatus): boolean {
   return ACTIVE_STATUSES.has(status);
 }
 
+// Report view (RP-28): one report with its sections, claims and sources, and section history.
+// Mirrors the plan's data layer and backend/app/db/models.py; RP-21 must return these shapes.
+
+export type SectionStatus = "pending" | "drafting" | "ready" | "weak" | "insufficient_sources";
+
+export type ClaimVerdict = "supported" | "partial" | "unsupported" | "unverified";
+
+/** A cited source. Only `fetched_ok` sources get a label, so the API returns labelled ones only. */
+export interface ReportSource {
+  id: string;
+  /** Stable global label `S1..Sn`; `[n]` in section markdown refers to `S{n}`. */
+  label: string;
+  url: string;
+  domain: string;
+  title: string | null;
+}
+
+export interface ReportClaim {
+  id: string;
+  sentence: string;
+  /** Label of the cited source (the API maps `claims.source_id` to it). */
+  source_label: string;
+  verdict: ClaimVerdict;
+  note: string | null;
+}
+
+export interface ReportSection {
+  id: string;
+  position: number;
+  title: string;
+  /** Markdown with `[n]` citation markers. Untrusted LLM output: rendered without raw HTML. */
+  content: string;
+  version: number;
+  status: SectionStatus;
+  /**
+   * Labels of the sources this section cites (from `section_sources`). Only these `[n]`
+   * markers link to a source; any other number in the text renders as an unknown citation.
+   */
+  source_labels: string[];
+  /** Claims of the current section version. */
+  claims: ReportClaim[];
+}
+
+/** `GET /api/reports/{id}` */
+export interface ReportDetail extends ReportSummary {
+  sections: ReportSection[];
+  sources: ReportSource[];
+}
+
+/** One item of `GET /api/reports/{id}/sections/{sid}/versions`, oldest first. */
+export interface SectionVersion {
+  version: number;
+  content: string;
+  change_request: string | null;
+  created_at: string;
+}
+
 const reportsApi = api.enhanceEndpoints({ addTagTypes: ["Report", "Quota"] }).injectEndpoints({
   endpoints: (build) => ({
     listReports: build.query<ReportSummary[], void>({
@@ -65,6 +122,17 @@ const reportsApi = api.enhanceEndpoints({ addTagTypes: ["Report", "Quota"] }).in
         { type: "Report", id: "LIST" },
         ...reports.map((r) => ({ type: "Report" as const, id: r.id })),
       ],
+    }),
+    getReport: build.query<ReportDetail, string>({
+      query: (id) => `/reports/${encodeURIComponent(id)}`,
+      providesTags: (_result, _error, id) => [{ type: "Report", id }],
+    }),
+    // Tagged with the report, so anything that invalidates the report refreshes its history too.
+    getSectionVersions: build.query<SectionVersion[], { reportId: string; sectionId: string }>({
+      query: ({ reportId, sectionId }) =>
+        `/reports/${encodeURIComponent(reportId)}` +
+        `/sections/${encodeURIComponent(sectionId)}/versions`,
+      providesTags: (_result, _error, { reportId }) => [{ type: "Report", id: reportId }],
     }),
     getQuota: build.query<Quota, void>({
       query: () => "/quota",
@@ -92,6 +160,8 @@ const reportsApi = api.enhanceEndpoints({ addTagTypes: ["Report", "Quota"] }).in
 
 export const {
   useListReportsQuery,
+  useGetReportQuery,
+  useGetSectionVersionsQuery,
   useGetQuotaQuery,
   useCreateReportMutation,
   useDeleteReportMutation,
