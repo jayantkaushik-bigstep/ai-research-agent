@@ -26,10 +26,7 @@ import redis.asyncio as aioredis
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from psycopg.rows import dict_row
-from psycopg_pool import AsyncConnectionPool
-from sqlalchemy import make_url, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -37,6 +34,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api import routes_events
 from app.config import Settings, get_settings
+from app.db.session import open_checkpointer
 from app.events.bus import EventBus
 from app.logs import configure_logging, request_id_var
 from app.quota import QuotaExceeded, ReportNotFound
@@ -148,11 +146,6 @@ async def _ping_db(engine: AsyncEngine) -> None:
         await conn.execute(text("SELECT 1"))
 
 
-def psycopg_conninfo(database_url: str) -> str:
-    """The SQLAlchemy URL (`postgresql+psycopg://…`) as a plain libpq URL for psycopg."""
-    return make_url(database_url).set(drivername="postgresql").render_as_string(False)
-
-
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the app. Settings are read at startup (from env/.env unless passed in)."""
     configure_logging()
@@ -166,19 +159,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             socket_timeout=_REDIS_TIMEOUT_S,
             socket_connect_timeout=_REDIS_TIMEOUT_S,
         )
-        # The same connection options `AsyncPostgresSaver.from_conn_string` uses: autocommit
-        # so `setup()` can commit its tables, dict rows, and no server-side prepared statements.
-        pool = AsyncConnectionPool(
-            psycopg_conninfo(cfg.database_url),
-            min_size=1,
-            max_size=5,
-            open=False,
-            kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
-        )
         try:
-            async with pool:
-                checkpointer = AsyncPostgresSaver(pool)
-                await checkpointer.setup()
+            async with open_checkpointer(cfg.database_url) as checkpointer:
                 sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
                 app.state.engine = engine
                 app.state.sessionmaker = sessionmaker

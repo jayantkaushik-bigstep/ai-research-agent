@@ -1,16 +1,21 @@
-"""Report persistence for the assemble node (RP-14).
+"""Report persistence: the assemble node (RP-14) and the worker's run bookkeeping (RP-20).
 
-The assemble node calls these inside **one transaction**: lock the report, read its current
-sources and sections, then write sources, sections, section versions, section-source links and
-claims. Anything that fails rolls the whole write back, so the previous version stays intact.
+The assemble node calls `lock_report` … `save_assembly` inside **one transaction**: lock the
+report, read its current sources and sections, then write sources, sections, section versions,
+section-source links and claims. Anything that fails rolls the whole write back, so the previous
+version stays intact.
 
-Every entry point takes `user_id` and only touches a report that user owns (Contract 3).
+The worker reads the report (`get_report`), moves its status (`set_status`), and holds
+`try_lock_run` for a whole job so two jobs never drive one report's graph at the same time.
+
+Every entry point on user data takes `user_id` and only touches a report that user owns
+(Contract 3).
 """
 
 import uuid
 from dataclasses import dataclass, field
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +23,7 @@ from app.db.models import (
     Claim,
     ClaimVerdict,
     Report,
+    ReportStatus,
     Section,
     SectionSource,
     SectionStatus,
@@ -65,6 +71,54 @@ class SectionRow:
     change_request: str | None
     source_urls: list[str] = field(default_factory=list)
     claims: list[ClaimRow] = field(default_factory=list)
+
+
+async def get_report(
+    session: AsyncSession, user_id: uuid.UUID, report_id: uuid.UUID
+) -> Report | None:
+    """The user's report, or None if it doesn't exist or isn't theirs."""
+    stmt = select(Report).where(Report.id == report_id, Report.user_id == user_id)
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def set_status(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    report_id: uuid.UUID,
+    status: ReportStatus,
+    *,
+    error: str | None = None,
+) -> bool:
+    """Set the status (and `error`, cleared unless given) of the user's report; bumps
+    `updated_at`. Returns False if the report isn't theirs. The caller commits."""
+    stmt = (
+        update(Report)
+        .where(Report.id == report_id, Report.user_id == user_id)
+        .values(status=status, error=error)
+        .returning(Report.id)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none() is not None
+
+
+async def has_sections(session: AsyncSession, user_id: uuid.UUID, report_id: uuid.UUID) -> bool:
+    """True once the user's report has been assembled at least once."""
+    stmt = select(
+        exists().where(
+            Section.report_id == report_id,
+            Section.report_id == Report.id,
+            Report.user_id == user_id,
+        )
+    )
+    return bool(await session.scalar(stmt))
+
+
+async def try_lock_run(session: AsyncSession, report_id: uuid.UUID) -> bool:
+    """Try to take the report's run lock; held until this session's transaction ends (or its
+    connection drops, so a crashed worker can't leave it held). False if another job holds it."""
+    # The single 64-bit key space, separate from run_events' two-key locks. 64 bits of a random
+    # UUID, so two reports practically never share a lock.
+    key = int.from_bytes(report_id.bytes[:8], "big", signed=True)
+    return bool(await session.scalar(select(func.pg_try_advisory_xact_lock(key))))
 
 
 async def lock_report(

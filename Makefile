@@ -24,7 +24,7 @@ down: ## Stop local Postgres + Redis (data volumes are kept)
 	$(COMPOSE) down
 
 # The whole app in containers (RP-53): Postgres, Redis, the API (migrates, then reloads on edits)
-# and the Vite dev server. Development only. The worker joins once app.worker exists (RP-20).
+# the arq worker (RP-20) and the Vite dev server. Development only.
 STACK := $(COMPOSE) --profile app --profile worker
 
 .PHONY: stack stack-down logs
@@ -46,7 +46,7 @@ migrate: ## Apply database migrations to the dev database (needs `make up`)
 dev-api: ## Run the API with auto-reload on :8000 (needs `make up`)
 	cd $(BACKEND) && uv run uvicorn app.main:app --reload --port 8000 --timeout-graceful-shutdown 3
 
-dev-worker: ## Run the arq worker (app.worker arrives with RP-20)
+dev-worker: ## Run the arq worker (needs `make up`; restart it to pick up code changes)
 	cd $(BACKEND) && uv run arq app.worker.main.WorkerSettings
 
 lint: ## Ruff lint + format check, and import boundary contracts
