@@ -113,12 +113,21 @@ def test_unhandled_error_hides_details_and_returns_request_id(
     [
         ("/nope", 404, "Not Found"),
         ("/items/not-a-number", 422, "Invalid request"),
+        ("/docs", 404, "Not Found"),
+        ("/redoc", 404, "Not Found"),
     ],
 )
 def test_http_errors_use_the_error_body(path: str, status: int, error: str) -> None:
     response = TestClient(_boom_app()).get(path)
     assert response.status_code == status
     assert response.json() == {"error": error, "request_id": response.headers["X-Request-ID"]}
+
+
+def test_security_headers_are_set_on_every_response() -> None:
+    response = TestClient(create_app()).get("/api/health")
+    assert response.headers["Content-Security-Policy"] == "default-src 'none'"
+    assert response.headers["X-Frame-Options"] == "DENY"
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
 
 
 @pytest.mark.parametrize(

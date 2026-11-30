@@ -35,8 +35,10 @@ design artifact and all code.
   front instead of failing halfway.
 - **Vendor SDKs only in `app/providers/`** — one place to apply retries, fallbacks, rate limits and
   the SSRF guard.
-- **Security headers at the edge:** Caddy sets HSTS, CSP and X-Frame-Options; the VM firewall allows
-  22/80/443 only.
+- **Security headers in the app:** deployment (Caddy, the VM firewall) was descoped (RP-30/31/
+  33/34/35 canceled); `SecurityHeadersMiddleware` (`app/main.py`, RP-49) sets CSP, X-Frame-Options
+  and X-Content-Type-Options on every response instead. No HSTS: the local stack has no TLS.
+  `/docs` and `/redoc` are disabled so the CSP can be `default-src 'none'`.
 - **Deletes are real:** deleting a report or account removes rows, `kb_chunks`, chats and the
   LangGraph checkpoint thread.
 
