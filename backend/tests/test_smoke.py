@@ -9,6 +9,7 @@ import pytest
     "module",
     [
         "app",
+        "app.config",
         "app.api",
         "app.agents",
         "app.agents.research",

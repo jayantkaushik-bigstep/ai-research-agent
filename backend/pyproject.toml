@@ -3,7 +3,9 @@ name = "researchpilot-backend"
 version = "0.1.0"
 description = "ResearchPilot backend: FastAPI API, LangGraph agents and arq worker"
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "pydantic-settings>=2.16.3",
+]
 
 [dependency-groups]
 dev = [
@@ -38,7 +40,8 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]  # assert is how pytest works
+# S101: assert is how pytest works. S105/S106: tests use synthetic fixture secrets only.
+"tests/**" = ["S101", "S105", "S106"]
 
 # -------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
