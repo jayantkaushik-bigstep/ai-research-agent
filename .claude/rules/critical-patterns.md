@@ -65,6 +65,11 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
   cost a quota unit and a full LLM run → enqueue such a job under a fixed per-resource arq job id
   with `keep_result=0` and turn arq's refusal into a 409 (quota rolled back); a client waiting on
   a replayed stream only takes events newer than the last id it saw before its request.
+- **Stacked PR merged into an already-merged base** (incident, PRs #41/#42) — RP-37's PR #42
+  targeted `feat/reports-api` (PR #41); #41 merged into `main` first, then #42 merged into the old
+  branch, so RP-37's code never reached `main` while its UI (#43) did → don't leave PRs stacked:
+  once the base PR merges, retarget the stacked PR to `main` before merging it (or base it on
+  `main` from the start), and after any merge check `git merge-base --is-ancestor <head> origin/main`.
 
 ## Watch-list
 
