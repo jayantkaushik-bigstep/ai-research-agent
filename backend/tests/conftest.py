@@ -5,6 +5,7 @@ import os
 import pytest
 
 from app.config import Settings
+from tests.db.factories import assert_is_test_database
 
 # LangChain reads these straight from the environment, so a developer's shell could otherwise
 # send test traces to LangSmith (testing rules: LangSmith is mocked, tests are hermetic).
@@ -38,4 +39,17 @@ def redis_url() -> str:
         pytest.fail(
             "TEST_REDIS_URL is not set. Run `make test-deps`, then `make test`.", pytrace=False
         )
+    return url
+
+
+@pytest.fixture(scope="session")
+def database_url() -> str:
+    """The throwaway test database (`make test-deps`). Must be named like a test database,
+    because the DB tests drop every table."""
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.fail(
+            "TEST_DATABASE_URL is not set. Run `make test-deps`, then `make test`.", pytrace=False
+        )
+    assert_is_test_database(url)
     return url
