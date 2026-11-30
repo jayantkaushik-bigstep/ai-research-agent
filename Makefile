@@ -70,3 +70,8 @@ test-redis-down: ## Remove the test Redis container
 	docker rm -f $(TEST_REDIS_CONTAINER)
 
 test-deps: test-db test-redis ## Start everything the tests need (test Postgres + Redis)
+
+.PHONY: embedding-model
+
+embedding-model: ## Download the embedding model (bge-small, ~67 MB) once into data/fastembed
+	cd $(BACKEND) && uv run python -m app.providers.embeddings

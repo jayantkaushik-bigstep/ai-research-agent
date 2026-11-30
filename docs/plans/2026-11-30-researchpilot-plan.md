@@ -311,6 +311,7 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 - Create:
   - `app/providers/embeddings.py`: fastembed `BAAI/bge-small-en-v1.5` (384-d), lazy singleton, batching. ONNX, so no torch, which keeps the image small and RAM low.
   - `app/observability.py`: LangSmith env wiring; `run_config(report_id, user_hash, pipeline_version)` returns tags and metadata (the user id is hashed, never the email)
+  - (Updated during RP-8: `run_config(report_id, user_id: UUID, pipeline_version)` hashes the id itself with an HMAC keyed by `JWT_SECRET` and rejects anything that isn't a UUID, so an email can't be passed by mistake; `configure_tracing()` decides from settings only: it removes the legacy `LANGCHAIN_TRACING_V2`/`LANGCHAIN_API_KEY` variables, clears langsmith's env cache and calls `langsmith.configure(enabled=...)`, so stray shell variables can't turn tracing on. Embeddings: the model is a constant in code, not a setting, because it fixes `vector(384)`; `EMBEDDING_PROVIDER=fastembed|fake` and `EMBEDDING_CACHE_DIR` are settings; `FakeEmbedder` gives deterministic offline vectors for tests (rejected in prod). The model is downloaded once with `make embedding-model` into `data/fastembed/`; requests load it with `local_files_only=True` and fail fast with `EmbeddingModelMissing` if it's absent, instead of downloading mid-request.)
 - Tests:
   - output dimension is 384 and repeatable
   - tracing is a no-op without a key
