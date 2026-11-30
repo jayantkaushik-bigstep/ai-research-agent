@@ -63,14 +63,14 @@ const finalizeButton = () => screen.getByRole("button", { name: "Finalize report
 const reportField = () =>
   within(screen.getByRole("form", { name: "Feedback on the report" })).getByRole("textbox");
 
-test("renders the report's sections in outline order, then its references", async () => {
+test("renders the report's sections in outline order, its references, then the chat", async () => {
   renderAt("/reports/rep-1");
 
   expect(
     await screen.findByRole("heading", { level: 1, name: "Heat pumps in cold climates" }),
   ).toBeInTheDocument();
   const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-  expect(headings).toEqual(["Performance", "Costs", "References"]);
+  expect(headings).toEqual(["Performance", "Costs", "References", "Ask about this report"]);
   expect(screen.getAllByRole("button", { name: /^Citation 1:/ })).toHaveLength(3);
   // Awaiting feedback: every section takes a change request; the report takes one and Finalize.
   for (const title of ["Performance", "Costs"]) {
@@ -79,6 +79,8 @@ test("renders the report's sections in outline order, then its references", asyn
   expect(reportField()).toBeEnabled();
   expect(finalizeButton()).toBeEnabled();
   expect(screen.queryByText("Revising…")).not.toBeInTheDocument();
+  // The report isn't ingested yet, so the chat offers to prepare it.
+  expect(screen.getByRole("button", { name: "Prepare for questions" })).toBeInTheDocument();
 });
 
 test("an unknown report shows not found", async () => {

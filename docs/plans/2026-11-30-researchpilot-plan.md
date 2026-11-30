@@ -655,6 +655,7 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 - Create: `eval/evaluators/chat.py`: faithfulness, answer relevancy, context precision/recall (RAGAS configured with our LLM, or our own judges), refusal accuracy (unanswerable → refused; answerable → not refused).
 - Tests: refusal metric on fixtures
 - Deps: T41, T44 · Completeness 9/10
+- (Updated during RP-46: own judges instead of Ragas, sharing RP-45's judge, now in `eval/evaluators/judge.py`. The runner (T48) returns `{"turn": ChatTurnSnapshot}` per question: question, answer, `refused` from the graph's not-found state (score gate or `NOT_IN_REPORT`), all retrieved chunks with section and score, and the final citations. Context recall is judged against the expected aspect's description, because report sections carry no aspect ids. Metrics that don't apply (answer metrics on a refusal, context metrics on an unanswerable question) score None.)
 
 **T47. System metrics**
 - Create: `eval/system_metrics.py`, pulling runs from LangSmith by experiment tag:

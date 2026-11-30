@@ -106,6 +106,8 @@ export interface ReportSection {
 
 /** `GET /api/reports/{id}` */
 export interface ReportDetail extends ReportSummary {
+  /** Whether the report is in the chat knowledge base (`reports.kb_ingested`, RP-43). */
+  kb_ingested: boolean;
   sections: ReportSection[];
   sources: ReportSource[];
   /**

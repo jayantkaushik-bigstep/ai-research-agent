@@ -7,14 +7,15 @@ import { useMemo, useState } from "react";
 import { useParams } from "react-router";
 
 import { ACTIVE_POLL_MS, revisingSectionIds, useGetReportQuery } from "../api/reports";
+import { ChatWindow } from "../components/ChatWindow";
 import { FeedbackBox, FinalizeButton } from "../components/FeedbackBox";
 import { ReferenceList } from "../components/ReferenceList";
 import { SectionView } from "../components/SectionView";
 
 /**
- * A research report: sections in outline order, then the cited sources. While it waits for
- * feedback, each section takes a change request, the whole report takes one, and it can be
- * finalized.
+ * A research report: sections in outline order, the cited sources, then chat about it. While it
+ * waits for feedback, each section takes a change request, the whole report takes one, and it
+ * can be finalized.
  */
 export function Report() {
   const { reportId = "" } = useParams();
@@ -131,6 +132,10 @@ export function Report() {
         />
       ))}
       <ReferenceList sources={report.sources} />
+      {/* Chat needs the finished sections to ingest (RP-43). */}
+      {(report.status === "awaiting_feedback" || report.status === "done") && (
+        <ChatWindow reportId={report.id} />
+      )}
     </>
   );
 }
