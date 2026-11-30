@@ -49,7 +49,12 @@ class DraftSentence(BaseModel):
 
 
 class ClaimVerdict(BaseModel):
-    """The judge's verdict on the sentence at `index` of a section draft."""
+    """The judge's verdict on the sentence at `index` of a section draft.
+
+    After verify, `verdicts` holds exactly one entry per surviving sentence, `index` pointing into
+    the current `sentences` (removed sentences leave no entry), and each verdict judges the exact
+    text it points at.
+    """
 
     index: int = Field(ge=0)
     verdict: Verdict
@@ -62,6 +67,10 @@ class SectionDraft(BaseModel):
     sentences: list[DraftSentence] = Field(default_factory=list)
     evidence: list[Evidence] = Field(default_factory=list)
     verdicts: list[ClaimVerdict] = Field(default_factory=list)
+    # source_key -> share of this section's judged claims citing the source that held up
+    # (supported 1, partial 0.5, unsupported 0; unverified claims don't count). Set by verify;
+    # the feedback router reads it to find weak sources for `replace_sources`.
+    source_support: dict[str, float] = Field(default_factory=dict)
     status: SectionStatus = SectionStatus.pending
     note: str | None = None
 
