@@ -1,8 +1,16 @@
-# Local stack for ResearchPilot (RP-3): Postgres 16 + pgvector and Redis 7.
-# The API, worker and web app run from the repo (make dev-api / dev-worker), not in containers.
+# Local development stack for ResearchPilot. Development only: no production images, no TLS.
 #
-# Start:  make up      (waits until both services are healthy)
-# Stop:   make down    (keeps data; `docker compose -f deploy/docker-compose.yml down -v` wipes it)
+# Two ways to use it:
+# - Postgres 16 + pgvector and Redis 7 only (RP-3), with the API and web app run from the host
+#   (make dev-api, cd web && npm run dev):
+#     make up / make down
+# - Everything in containers (RP-53): the `app` profile adds the API (migrations, then uvicorn
+#   --reload) and the Vite dev server, both with the source bind-mounted for live reload:
+#     make stack / make logs / make stack-down
+#   App settings come from the repo-root .env (cp .env.example .env); only DATABASE_URL and
+#   REDIS_URL are overridden so the containers reach Postgres and Redis by service name.
+#
+# Data volumes survive `down`; `docker compose -f deploy/docker-compose.yml down -v` wipes them.
 #
 # Credentials are local-only defaults that match DATABASE_URL in .env.example. Ports bind to
 # 127.0.0.1, so nothing is reachable from other machines on the network.
@@ -44,6 +52,96 @@ services:
       timeout: 5s
       retries: 30
 
+  api:
+    profiles: [app]
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.dev
+    image: researchpilot-backend-dev
+    # The app refuses to start without Postgres, so migrate first, then serve with reload.
+    command: >-
+      sh -c "alembic upgrade head &&
+      uvicorn app.main:app --reload --host 0.0.0.0 --port 8000"
+    env_file:
+      - path: ../.env
+        required: true
+    environment: &backend-env
+      # Inside the compose network the services are reached by name, not localhost.
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-researchpilot}:${POSTGRES_PASSWORD:-researchpilot}@postgres:5432/${POSTGRES_DB:-researchpilot}
+      REDIS_URL: redis://redis:6379/0
+      # File events don't cross every bind mount (Colima, some VMs), so --reload polls instead.
+      WATCHFILES_FORCE_POLLING: "true"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      # Source only: the venv lives at /opt/venv in the image, outside this mount.
+      - ../backend:/repo/backend
+    depends_on: &backend-deps
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+      start_interval: 2s
+
+  worker:
+    # app.worker doesn't exist yet (it arrives with RP-20), so the worker sits in its own
+    # profile and `make stack` doesn't start it. Once RP-20 lands: add `app` to its profiles.
+    profiles: [worker]
+    image: researchpilot-backend-dev
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.dev
+    command: ["arq", "app.worker.main.WorkerSettings"]
+    env_file:
+      - path: ../.env
+        required: true
+    environment: *backend-env
+    volumes:
+      - ../backend:/repo/backend
+    depends_on: *backend-deps
+
+  web:
+    profiles: [app]
+    image: node:24-slim
+    working_dir: /repo/web
+    # npm ci into the node_modules volume (Linux binaries, never the host's), then Vite.
+    command: sh -c "npm ci && npm run dev -- --host 0.0.0.0"
+    environment:
+      # vite.config.ts proxies /api here instead of localhost:8000.
+      API_PROXY_TARGET: http://api:8000
+      # Same reason as WATCHFILES_FORCE_POLLING on the API: edits reach Vite on every host.
+      WATCH_POLLING: "true"
+    ports:
+      - "127.0.0.1:5173:5173"
+    volumes:
+      - ../web:/repo/web
+      - web-node-modules:/repo/web/node_modules
+    depends_on:
+      - api
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:5173/').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      # The first start runs a full npm ci.
+      start_period: 300s
+      start_interval: 2s
+
 volumes:
   postgres-data:
   redis-data:
+  web-node-modules:

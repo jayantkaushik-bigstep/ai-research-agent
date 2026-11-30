@@ -23,6 +23,22 @@ up: ## Start local Postgres + Redis and wait until both are healthy
 down: ## Stop local Postgres + Redis (data volumes are kept)
 	$(COMPOSE) down
 
+# The whole app in containers (RP-53): Postgres, Redis, the API (migrates, then reloads on edits)
+# and the Vite dev server. Development only. The worker joins once app.worker exists (RP-20).
+STACK := $(COMPOSE) --profile app --profile worker
+
+.PHONY: stack stack-down logs
+
+stack: ## Build and start the full dev stack (API :8000, web :5173) and wait until healthy
+	@test -f .env || { echo "Missing .env: run cp .env.example .env first"; exit 1; }
+	$(COMPOSE) --profile app up -d --build --wait
+
+stack-down: ## Stop the full dev stack (data volumes are kept)
+	$(STACK) down
+
+logs: ## Follow the dev stack logs (make logs SERVICE=api for one)
+	$(STACK) logs -f $(SERVICE)
+
 migrate: ## Apply database migrations to the dev database (needs `make up`)
 	cd $(BACKEND) && uv run alembic upgrade head
 
