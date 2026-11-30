@@ -1,6 +1,8 @@
-# Plan: ResearchPilot (deployable multi-agent research platform)
+# Plan: ResearchPilot (multi-agent research platform)
 
 > Status: draft for team review · Date: 2026-11-30 · Next step: `/bstack:plan-review eng` then `/bstack:implement`
+>
+> **Update 2026-11-30: server deployment removed from scope.** T30, T31, T33, T34 and T35 (tracker RP-30, 31, 33, 34, 35) are canceled. The app runs locally: Postgres and Redis in Docker Compose, with the API, worker and web app run from the repo. T32 CI stays. T49 and T50 now run against the local stack. Team assignments and the 4-day schedule live in `docs/Development-Plan-ResearchPilot.xlsx`.
 
 ## R.I.C.E. block
 
@@ -11,17 +13,17 @@ Not present. `bin/bstack-rice path` found no SKILL.md in this repo. Run `/bstack
 ## Input
 
 - **Spec:** `~/Downloads/ResearchPilot_Project_Brief.md` (the project brief). Its "What the System Must Do", "Evaluation" and "Ground Rules" sections are treated as acceptance criteria.
-- **Extra requirement from the team:** the app must be **deployed and usable by real users**, not only demoed locally.
+- **Extra requirement from the team:** the app should be built like a real multi-user product (accounts, quotas, background jobs). Server deployment was planned at first and later descoped (see the update note above).
 - **Decisions confirmed at the scope gate:**
 
 | ID | Decision | Choice |
 |---|---|---|
-| D1 | Scope | All 4 modules + deployment, built in phases |
-| D2 | Hosting | One cloud VM running Docker Compose behind Caddy (HTTPS) |
+| D1 | Scope | All 4 modules, built in phases (deployment later descoped) |
+| D2 | Hosting | ~~One cloud VM running Docker Compose behind Caddy~~ Descoped: local only |
 | D3 | UI | React 19 + TypeScript (Vite, MUI v5, Redux Toolkit + RTK Query) |
 | D4 | Auth | Email + password accounts, per-user quotas |
 
-- **Prior decision reversed (stated explicitly):** in the earlier discussion we suggested SQLite + Chroma and Streamlit for a local build. Deployment changes that:
+- **Prior decision reversed (stated explicitly):** in the earlier discussion we suggested SQLite + Chroma and Streamlit for a local build. The multi-user design changes that (these choices stay even with deployment descoped):
   - **Postgres 16 + pgvector** replaces both SQLite and Chroma. One database holds app data, LangGraph checkpoints and vectors, gives the team one thing to back up, and handles concurrent users.
   - **React** replaces Streamlit. React handles multiple users and live progress streaming; Streamlit does not do either well.
   - ADR drafts: `docs/adr/0001` to `0004`.
@@ -34,15 +36,14 @@ Not present. `bin/bstack-rice path` found no SKILL.md in this repo. Run `/bstack
 
 ## Rollback Path
 
-This is greenfield, so rollback means reverting a **deploy**, not reverting legacy behavior.
+This is greenfield and runs locally, so rollback means reverting a **change**, not a deploy.
 
-1. **Every deploy is an immutable image tag.** Images are tagged `ghcr.io/<org>/researchpilot-{api,web}:<git-sha>`. Running `deploy/rollback.sh <previous-sha>` repoints compose to the previous tag and restarts the stack, which takes about 1 minute.
+1. **Code:** every change lands through a pull request; `git revert <sha>` undoes it. CI (T32) must be green before merge.
 2. **Database:**
-   - `deploy.yml` runs `pg_dump` before every `alembic upgrade`.
    - Every Alembic migration has a working `downgrade()`, tested in CI (upgrade, then downgrade, then upgrade).
-   - Restore path: `deploy/restore.sh <dump>`.
-3. **Automatic rollback:** if `/api/ready` does not return 200 within 90 s after a deploy, the workflow runs the rollback script on its own.
-4. **Behavior switches without a redeploy:** `.env` on the VM plus `docker compose up -d` (a restart, no build) changes:
+   - Before running a new migration on a database you care about (for example the demo data), take a `pg_dump` by hand.
+3. **Fresh start:** `make down && docker volume rm` of the Postgres volume, then `make up && make migrate` rebuilds a clean local stack.
+4. **Behavior switches without code changes:** editing `.env` and restarting the API and worker changes:
    - `PIPELINE_VERSION` (v1 or v2)
    - `VERIFY_ENABLED`
    - `LLM_PROVIDER` / `LLM_FALLBACK_PROVIDER`
@@ -50,13 +51,13 @@ This is greenfield, so rollback means reverting a **deploy**, not reverting lega
    - quota limits
 5. **One-way doors, which need sign-off:**
    - **Embedding model / vector dimension.** `kb_chunks.embedding` is `vector(384)`. Changing the model means a migration plus a full re-embed of every ingested report. That's reversible only by re-embedding again.
-   - **User-initiated deletes are hard deletes.** Deleting a report or account removes its rows, chunks and checkpoint thread for privacy. Only the nightly backup can bring them back, for up to 7 days.
+   - **User-initiated deletes are hard deletes.** Deleting a report or account removes its rows, chunks and checkpoint thread for privacy. Only a manual `pg_dump` taken earlier can bring them back.
 
 ---
 
 ## Scope Decisions
 
-**Minimum viable scope (what "done" means):** every module the brief grades, working end to end on a public HTTPS URL.
+**Minimum viable scope (what "done" means):** every module the brief grades, working end to end on the local stack.
 
 1. Research agent: plan, search, read, write, cite, verify, with outline approval and section-level edits (HITL).
 2. Analysis agent: sentiment per report, section and source, plus traceable recommendations.
@@ -66,11 +67,13 @@ This is greenfield, so rollback means reverting a **deploy**, not reverting lega
    - report, chatbot and system metrics
    - a v1 vs v2 comparison (verify step off vs on)
    - LangSmith traces
-5. Deployment: accounts, quotas, background jobs, backups, CI/CD, rollback.
+5. Platform: accounts, quotas, background jobs, CI. (Server deployment, backups and CD were descoped.)
 
 **Complexity trigger fired:** the plan covers 50+ files and 6 new services/graphs. The team accepted this at D1 because the brief grades all four modules. Two things keep it manageable:
 - Tasks are sized to 30 minutes or less each.
 - After Phase 0 the work splits into **four parallel lanes**, so no one person holds the whole system in their head while building.
+
+**Out of scope (descoped):** server deployment, production images, CD, backups and the VM runbook (T30, T31, T33, T34, T35). They can be reopened later; the design (Postgres, worker, SSE) does not need to change for it.
 
 **Out of scope (stretch goals, only after M3):**
 - PDF/DOCX export
@@ -117,9 +120,9 @@ researchpilot/
     tests/
   web/                        React 19 + TS + Vite + MUI v5 + RTK Query
   eval/                       datasets/ evaluators/ run_eval.py compare.py
-  deploy/                     docker-compose.yml docker-compose.prod.yml Caddyfile backup.sh restore.sh rollback.sh
-  .github/workflows/          ci.yml deploy.yml
-  docs/                       plans/ adr/ architecture.md deploy.md eval_report.md screenshots/
+  deploy/                     docker-compose.yml   (local Postgres + Redis)
+  .github/workflows/          ci.yml
+  docs/                       plans/ adr/ architecture.md eval_report.md screenshots/
 ```
 
 **Boundary rules** (enforced in review, with import-linter added in T1):
@@ -131,14 +134,14 @@ researchpilot/
 
 | App | Blast radius if it breaks | Reversibility | Two-week smell to avoid | Owner in production |
 |---|---|---|---|---|
-| `backend` api | All users: no login, no reports | Two-way (image rollback) | Business logic inside route handlers; ownership checks missed on one route | Platform owner |
+| `backend` api | All users: no login, no reports | Two-way (git revert) | Business logic inside route handlers; ownership checks missed on one route | Platform owner |
 | `backend` worker + research graph | New and in-progress reports fail; finished reports are unaffected | Two-way; checkpoints let failed runs resume | Prompts scattered across nodes; uncited sentences slipping through | Research-agent owner |
 | analysis / chat graphs | Only that feature | Two-way | Retrieval threshold hardcoded and untuned | Analysis owner / Chat owner |
 | `web` | All users' UI | Two-way | Raw HTML rendering of LLM output (XSS) | Frontend owner |
-| Postgres | Everything, including data loss | Migrations two-way; **deletes and embedding dimension one-way** | Missing backups; untested restore | Platform owner |
+| Postgres | Everything, including data loss | Migrations two-way; **deletes and embedding dimension one-way** | Demo data lost by a careless `docker volume rm`; take a `pg_dump` before the demo | Platform owner |
 | `eval` | None at runtime | Two-way | Evaluator using the same judge prompt as the verify node (self-grading) | Eval owner |
 
-On-call: the project team rotates weekly, with module owners as above. Alerts go to the team channel (T35).
+Ownership: module owners as above (names in the Excel workbook). There is no production on-call, since the app is not deployed.
 
 ---
 
@@ -148,10 +151,10 @@ On-call: the project team rotates weekly, with module owners as above. Alerts go
 
 ```
 Browser (React SPA)
-   │  HTTPS (cookie auth, X-CSRF header on mutations)
+   │  http://localhost:5173 (cookie auth, X-CSRF header on mutations)
    ▼
-Caddy :443  ── serves web/ static build
-   │          ── /api/* → api:8000   (flush_interval -1 so SSE streams)
+Vite dev server ── serves the React app
+   │             ── proxies /api/* → localhost:8000 (SSE passes through)
    ▼
 FastAPI "api" ─────────────► Postgres 16 + pgvector
    │   │  read/write app tables, chat checkpoints, kb_chunks
@@ -171,7 +174,6 @@ arq "worker" (max_jobs=2, job_timeout=900s)
 
 Failure path: any unhandled node error → report.status=failed + "error" event.
               User clicks Retry → resume_report job → LangGraph resumes from last checkpoint.
-Backups: cron → pg_dump nightly → offsite bucket (7 daily kept).
 ```
 
 ### Research graph (Module 1)
@@ -537,32 +539,7 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 - Tests: section requests send `section_id`; only targeted sections show as updating
 - Deps: T26, T28 · Completeness 8/10
 
-### Phase 4: Ship M1 (Lane D; infra can start after T3 and T22)
-
-**T30. Production images**
-- `backend/Dockerfile`:
-  - multi-stage, `uv sync --frozen`
-  - non-root user
-  - **fastembed model downloaded at build time**
-  - the same image runs `api`, `worker` and `migrate` via the command
-- `web/Dockerfile`: build stage → static files into a Caddy image.
-- Tests: CI builds both; container healthchecks pass
-- Deps: T22, T23 · Completeness 8/10
-
-**T31. Production compose and Caddy**
-- Create: `deploy/docker-compose.prod.yml` with services:
-  - `caddy`, `api`, `worker`
-  - `postgres` (named volume), `redis` (AOF)
-  - one-shot `migrate`
-  - memory limits on each service
-- Create: `deploy/Caddyfile`:
-  - automatic HTTPS
-  - HSTS, CSP, X-Frame-Options
-  - `/api/*` → `reverse_proxy api:8000 { flush_interval -1 }`
-  - SPA fallback
-- Secrets live only in `/opt/researchpilot/.env` on the VM.
-- Tests: `docker compose config` in CI; local prod-mode smoke (login → create report with the fake provider → done)
-- Deps: T30 · Completeness 8/10
+### Phase 4: CI (Lane D; deployment descoped)
 
 **T32. CI**
 - Create: `.github/workflows/ci.yml`:
@@ -572,32 +549,9 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
   - migration up/down check
 - Deps: T1, T23 · Par · Completeness 9/10
 
-**T33. CD with auto-rollback**
-- Create: `.github/workflows/deploy.yml`, on tag `v*`:
-  1. build and push to GHCR as `:<sha>` and `:<tag>`
-  2. SSH to the VM and take a `pg_dump`
-  3. pull images and run `migrate`
-  4. `up -d`
-  5. poll `/api/ready` for 90 s; on failure run `deploy/rollback.sh <prev-sha>`
-- Create: `deploy/rollback.sh`.
-- Tests: rehearse on a local "staging" compose, including a forced failure that triggers rollback
-- Deps: T31, T32 · Completeness 9/10
+**Canceled (deployment descoped, tracker tickets moved to Canceled):** T30 Production images (RP-30), T31 Production compose and Caddy (RP-31), T33 CD with auto-rollback (RP-33), T34 Backups (RP-34), T35 VM runbook and alerts (RP-35). The original task text is in git history (commit `118003c`) if they are reopened.
 
-**T34. Backups**
-- Create: `deploy/backup.sh` (nightly `pg_dump | gzip`, keep 7, copy offsite to an S3-compatible bucket), `deploy/restore.sh`.
-- Tests: restore drill into a fresh container; row counts match
-- Deps: T31 · Completeness 8/10
-
-**T35. VM runbook and alerts**
-- Create: `docs/deploy.md`:
-  - VM: Ubuntu LTS, 2 vCPU / 4 GB
-  - ufw allows 22/80/443 only, SSH keys only, unattended upgrades
-  - Docker install, DNS, writing `.env`, first deploy, rollback, logs
-- Add an uptime check on `/api/ready` (any free uptime monitor) that alerts the team channel.
-- Tests: one person follows the runbook on a fresh VM, start to finish
-- Deps: T33 · Completeness 8/10
-
-**Milestone M1: a public HTTPS URL where a logged-in user generates a cited report, approves the outline and edits one section.**
+**Milestone M1: on the local stack, a logged-in user generates a cited report, approves the outline and edits one section.**
 
 ### Phase 5: Analysis agent (Lane A or B after T14)
 
@@ -678,7 +632,7 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 - Tests: streaming render; chip opens the source; not-found styling
 - Deps: T28, T42 · Completeness 8/10
 
-**Milestone M2: all four user-facing modules live on the deployed URL.**
+**Milestone M2: all four user-facing modules working on the local stack.**
 
 ### Phase 7: Evaluation (Lane D; T44 can start any time)
 
@@ -731,24 +685,27 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 
 ### Phase 8: Hardening and docs
 
-**T49. Security pass**
+**T49. Security pass (local)**
 - Run `/bstack:cso` on the repo and fix the findings.
+- Add a small FastAPI middleware for security headers (CSP, X-Frame-Options, X-Content-Type-Options); these were planned for Caddy in the canceled T31.
 - Re-check:
-  - cookie flags, CSP, SSRF tests
+  - cookie flags and the CSRF header check
+  - SSRF tests (T7) and ownership 404s (T21, T40)
   - `pip-audit` and `npm audit`
-  - no secrets in git history
+  - no secrets in git history (gitleaks)
 - Deps: M1 · Completeness 8/10
 
-**T50. Load and limit smoke**
-- Create: `scripts/load_smoke.py`: 3 users generate reports at once with real providers on the VM.
+**T50. Limit smoke (local)**
+- Create: `scripts/load_smoke.py`: 3 simulated users generate reports at once with real providers against the local stack.
 - Confirm:
-  - jobs queue rather than fail
+  - jobs queue rather than fail (worker `max_jobs=2`)
   - 429s go to the fallback provider and are never shown to users
-  - worker RSS stays under 2.5 GB
+  - per-user quotas return 429 with `reset_at` once the cap is hit
+  - worker memory stays under 2.5 GB
 - Deps: M1 · Completeness 7/10 (manual numbers, not a full load test)
 
 **T51. Docs**
-- README: setup, every env var, local run, deploy.
+- README: setup, every env var, local run.
 - `docs/architecture.md`: exported graph diagrams, state design, the reasoning behind each design choice.
 - Finalize the ADRs; add LangSmith screenshots to `docs/screenshots/`.
 - Deps: M2 · Completeness 8/10
@@ -757,7 +714,7 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 - Create: `scripts/seed_demo.py`: a demo user plus 2 pre-generated reports with analysis and an ingested KB, so the live presentation still works if a free tier is rate-limited that day.
 - Deps: T21 · Completeness 8/10
 
-**Milestone M3: evaluation report with the v1 vs v2 comparison, docs, and a demo-ready deployment.**
+**Milestone M3: evaluation report with the v1 vs v2 comparison, docs, and a demo-ready local setup rehearsed on the presenting laptop.**
 
 ### Parallel lanes after Phase 0
 
@@ -765,7 +722,7 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 Lane A  Research agent   T9 → T10 → T11 → T12 → T13 → T14 → T15 → T16 → T36 → T37
 Lane B  Platform API     T17 → T18 → T19 → T22 → (T20, T21 after T15)
 Lane C  Web              T23 → T24 → T25 / T26 / T27 / T28 → T29 → T38 → T43
-Lane D  Infra + eval     T30 → T31 → T32 → T33 → T34 → T35 → T44 → T45 → T47
+Lane D  CI + eval        T32 → T44 → T47 → T45 → T46 → T48   (T30, T31, T33-T35 canceled)
 Lane A/B after M1        T39 → T40 → T41 → T42 ; T46 → T48 ; T49 to T52
 ```
 
@@ -794,7 +751,7 @@ Migrations: **Alembic** (Python stack; `/bstack:migrate` targets Kysely, so it d
 
 Reversibility:
 - Every migration ships a `downgrade()`, checked in CI.
-- The deploy workflow takes a dump before migrating.
+- Take a manual `pg_dump` before migrating a database you care about (for example the demo data).
 - One-way items, which need sign-off: the embedding dimension, and user-initiated hard deletes.
 
 ---
@@ -829,9 +786,8 @@ Default test doubles: the `fake` LLM provider (deterministic), the `fake` search
 | Chat API streaming | `tests/api/test_chat.py` | integration | not ingested 409, final event shape, quota |
 | Web: citations and safe rendering | `web/src/components/*.test.tsx` | unit | popover mapping, script tag inert, diff |
 | Web: SSE progress | `web/src/hooks/useRunEvents.test.ts` | unit | reconnect with Last-Event-ID, failed → Retry |
-| Full user journey | `web/e2e/journey.spec.ts` (Playwright vs prod-mode compose, fake providers) | e2e | register → topic → edit outline → report → edit section 3 → analysis → ingest → chat → off-topic refusal |
+| Full user journey | `web/e2e/journey.spec.ts` (Playwright vs the local stack, fake providers) | e2e | register → topic → edit outline → report → edit section 3 → analysis → ingest → chat → off-topic refusal |
 | Migrations reversible | `tests/db/test_migrations.py` | integration | up/down/up |
-| Deploy rollback | manual rehearsal (T33) | e2e | forced failed readiness triggers rollback |
 
 ---
 
@@ -857,17 +813,17 @@ Default test doubles: the `fake` LLM provider (deterministic), the `fake` search
   - The UI shows a one-line notice at sign-up.
   - LangSmith metadata carries a hashed user id, never the email.
 - **Secrets:**
-  - only in `.env` on the VM and in GitHub Actions secrets
+  - only in each developer's local `.env` and in GitHub Actions secrets (for CI)
   - `.env.example` holds placeholders
   - gitleaks runs in pre-commit and CI
 - **Abuse and cost:** per-user daily quotas plus a global daily LLM-call budget. When the budget is hit, new jobs are refused with a clear message instead of failing halfway.
-- **Deletion:** report and account deletes cascade to sections, sources, chunks, chats and checkpoint threads. Backups age out after 7 days.
+- **Deletion:** report and account deletes cascade to sections, sources, chunks, chats and checkpoint threads.
 
 ---
 
 ## Risks
 
-**1. Free-tier rate limits break reports mid-run once several people use the deployed app**
+**1. Free-tier rate limits break reports mid-run during development, evaluation or the live demo**
 - Blast radius: every in-flight report; the live demo.
 - Mitigation:
   - fast/strong model tiers (cheap model for queries and classification)
@@ -891,13 +847,13 @@ Default test doubles: the `fake` LLM provider (deterministic), the `fake` search
   - only `fetched_ok` sources can get a label, so no URL is ever invented by the LLM
   - the verify node removes unsupported claims
   - an independent judge in evaluation
-  - a release check: run `eval/run_eval.py` on 3 topics before each tagged deploy and compare groundedness against the last run
+  - a release check: run `eval/run_eval.py` on 3 topics before each merge to main that touches the research agent and compare groundedness against the last run
 - Detection:
   - `claims.verdict` distribution per report (alert if supported < 85%)
   - `unverified` markers visible in the UI
   - eval regressions in `docs/eval_report.md`
 
-**3. Public server is abused through SSRF, prompt injection or account attacks**
+**3. Security gaps: SSRF, prompt injection or broken data isolation**
 - Blast radius:
   - cloud metadata or internal service exposure
   - other users' data
@@ -908,16 +864,13 @@ Default test doubles: the `fake` LLM provider (deterministic), the `fake` search
   - ownership filters and 404s (T21, T40)
   - login rate limit, CSRF and cookie flags (T17)
   - quotas (T18)
-  - security headers (T31)
+  - security headers (FastAPI middleware, T49)
   - `/bstack:cso` pass (T49)
-  - VM firewall allows only 22/80/443
 - Detection:
   - blocked-fetch and failed-login log counters
   - a sudden jump in `usage.llm_calls`
-  - uptime monitor alerts
 
 Also tracked (not top 3):
-- **A single VM is a single point of failure.** Accepted for this project; covered by nightly offsite backups and a documented restore (T34, T35).
 - **The embedding model is a one-way door.** It's pinned in config and changing it needs sign-off and a re-embed job.
 
 ---

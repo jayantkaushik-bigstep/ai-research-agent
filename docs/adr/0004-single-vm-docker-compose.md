@@ -1,6 +1,6 @@
 # ADR 0004: Deploy on one VM with Docker Compose and Caddy
 
-- Status: Proposed (2026-11-30)
+- Status: Withdrawn (2026-11-30). Server deployment was removed from scope; tracker tickets RP-30, 31, 33, 34 and 35 are canceled. The app runs locally with Docker Compose for Postgres and Redis. Kept for reference if deployment is reopened.
 
 ## Context
 The app must be publicly usable. It needs long-running background jobs, persistent storage, an in-process embedding model and SSE streaming. Free PaaS tiers sleep or time out long jobs. Kubernetes (the company's EKS stack) is more setup than a training project needs.
