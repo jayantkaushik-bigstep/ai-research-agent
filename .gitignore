@@ -21,3 +21,6 @@ dist/
 
 # Local data
 data/
+
+# Web: intermediate schema written by `npm run gen:api`
+web/openapi.json
