@@ -129,11 +129,12 @@ async def snapshot(sessions: async_sessionmaker, report_id: uuid.UUID) -> dict:
                 )
             )
         }
-        labels = dict(
-            (await s.execute(select(Source.url, Source.label).where(Source.report_id == report_id)))
-            .tuples()
-            .all()
-        )
+        labels = {
+            url: label
+            for url, label in await s.execute(
+                select(Source.url, Source.label).where(Source.report_id == report_id)
+            )
+        }
         versions = (
             await s.execute(
                 select(

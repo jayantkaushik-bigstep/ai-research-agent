@@ -101,9 +101,14 @@ def install_fakes(monkeypatch: pytest.MonkeyPatch) -> Fakes:
             f.writes.append(title)
             f.revisions.append(text)
             first = re.search(r'<evidence id="([^"]+)"', text).group(1)
+            # A revision follows its instructions, as a real writer would; otherwise the
+            # re-rendered section would equal the stored one and assemble would rightly skip it.
+            # ([^<]* skips the system prompt's mention of the tag, which has no closing tag.)
+            asked = re.search(r"<instructions>([^<]*)</instructions>", text)
+            suffix = f" ({asked.group(1)})" if asked and asked.group(1).strip() else ""
             return schema(
                 sentences=[
-                    DraftSentence(text=f"{title} claim {i}.", evidence_ids=[first])
+                    DraftSentence(text=f"{title} claim {i}{suffix}.", evidence_ids=[first])
                     for i in range(3)
                 ]
             )
@@ -235,9 +240,10 @@ async def test_explicit_section_edit_reruns_only_that_section(fakes: Fakes) -> N
     previous_text = before[target.id].sentences[0].text
     assert previous_text in revision and "<instructions>More numbers</instructions>" in revision
     after = (await app.aget_state(config)).values["sections"]
+    assert after[target.id] != before[target.id]  # the edit changed the section...
     for section_id, draft in before.items():
         if section_id != target.id:
-            assert after[section_id] == draft  # untouched
+            assert after[section_id] == draft  # ...and nothing else
     assert len(fakes.assembled) == 2
     assert fakes.classified == []  # an explicit section skips the classifier
 
