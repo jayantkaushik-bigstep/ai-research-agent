@@ -64,14 +64,26 @@ Vendor SDKs are imported only from `backend/app/providers/`, so LLM and search p
 
 ## Getting started
 
-Not runnable yet. Once Phase 0 lands, local development will look like this (Docker, Python 3.12 + uv, and Node required):
+For local development only. The app is still being built (the worker arrives with RP-20).
+
+**Everything in Docker (one command).** Needs only Docker with Compose v2:
 
 ```bash
-cp .env.example .env      # fill in provider keys
-make up                   # Postgres + Redis in Docker
+cp .env.example .env      # fill in provider keys, or keep the fake providers
+make stack                # Postgres, Redis, API (runs migrations) and web; waits until healthy
+```
+
+The web app is on http://localhost:5173 and proxies `/api` to the API on http://localhost:8000. Both reload when you edit `backend/` or `web/`. `make logs` follows the logs (`make logs SERVICE=api` for one service) and `make stack-down` stops everything; data volumes are kept. App settings come from `.env`; only `DATABASE_URL` and `REDIS_URL` are overridden so the containers reach Postgres and Redis by service name. After changing backend dependencies, run `make stack` again to rebuild the image.
+
+**API and web on the host.** Needs Python 3.12 + uv and Node 24 as well:
+
+```bash
+cp .env.example .env
+make up                   # only Postgres + Redis in Docker
+make install
 make migrate
 make dev-api              # in one terminal
-make dev-worker           # in another
+make dev-worker           # in another (once RP-20 lands)
 cd web && npm install && npm run dev
 ```
 
