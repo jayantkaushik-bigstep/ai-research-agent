@@ -70,6 +70,11 @@ class Settings(BaseSettings):
     # Search
     search_provider: SearchProvider = "fake"
     tavily_api_key: SecretStr | None = None
+    search_timeout_s: float = Field(default=15.0, gt=0)
+    # Wikipedia asks API clients to send a descriptive User-Agent. The default is generic on
+    # purpose. If you add contact details, use a team address or project URL, never a personal
+    # email (Contract 6: no personal data to outside services).
+    wikipedia_user_agent: str = "research-agent/0.1 (python-httpx)"
 
     # LangSmith (tracing is off when the key is missing)
     langsmith_api_key: SecretStr | None = None
