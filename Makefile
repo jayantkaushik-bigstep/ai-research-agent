@@ -42,8 +42,9 @@ logs: ## Follow the dev stack logs (make logs SERVICE=api for one)
 migrate: ## Apply database migrations to the dev database (needs `make up`)
 	cd $(BACKEND) && uv run alembic upgrade head
 
+# SSE streams never end by themselves, so shutdown and --reload wait at most 3 s for them.
 dev-api: ## Run the API with auto-reload on :8000 (needs `make up`)
-	cd $(BACKEND) && uv run uvicorn app.main:app --reload --port 8000
+	cd $(BACKEND) && uv run uvicorn app.main:app --reload --port 8000 --timeout-graceful-shutdown 3
 
 dev-worker: ## Run the arq worker (app.worker arrives with RP-20)
 	cd $(BACKEND) && uv run arq app.worker.main.WorkerSettings

@@ -1,42 +1,16 @@
 """Fixtures for tests against a real Postgres + pgvector (RP-4).
 
-Uses the production schema path (Alembic migrations, psycopg 3), never `create_all` or SQLite.
-The database comes from the `database_url` fixture in tests/conftest.py (TEST_DATABASE_URL),
-which refuses any database whose name lacks "test", because these tests drop every table.
+The migrated `engine` fixture lives in tests/conftest.py, so API tests can use it too.
 """
 
 import uuid
 from collections.abc import AsyncIterator, Iterator
-from pathlib import Path
 
 import pytest
-from alembic import command
-from alembic.config import Config
-from sqlalchemy import Connection, Engine, create_engine, delete, insert
+from sqlalchemy import Connection, Engine, delete, insert
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.models import User
-
-BACKEND_DIR = Path(__file__).resolve().parents[2]
-
-
-@pytest.fixture(scope="session")
-def alembic_config(database_url: str) -> Config:
-    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
-    cfg.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
-    cfg.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
-    cfg.attributes["configure_logger"] = False
-    return cfg
-
-
-@pytest.fixture(scope="session")
-def engine(alembic_config: Config, database_url: str) -> Iterator[Engine]:
-    """A freshly migrated database for the whole session."""
-    command.downgrade(alembic_config, "base")
-    command.upgrade(alembic_config, "head")
-    eng = create_engine(database_url)
-    yield eng
-    eng.dispose()
 
 
 @pytest.fixture

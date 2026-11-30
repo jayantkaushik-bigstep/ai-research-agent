@@ -107,6 +107,8 @@ class FeedbackAction(BaseModel):
 
 
 class ResearchState(TypedDict, total=False):
+    # The report's owner. Persistence (assemble, RP-14) writes only to a report this user owns.
+    user_id: str
     report_id: str
     topic: str
     outline: Outline

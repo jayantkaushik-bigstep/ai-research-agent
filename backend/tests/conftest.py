@@ -1,11 +1,18 @@
 """Fixtures for every backend test."""
 
 import os
+from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import Engine, create_engine
 
 from app.config import Settings
 from tests.db.factories import assert_is_test_database
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 # LangChain reads these straight from the environment, so a developer's shell could otherwise
 # send test traces to LangSmith (testing rules: LangSmith is mocked, tests are hermetic).
@@ -53,3 +60,23 @@ def database_url() -> str:
         )
     assert_is_test_database(url)
     return url
+
+
+@pytest.fixture(scope="session")
+def alembic_config(database_url: str) -> Config:
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
+    cfg.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
+    cfg.attributes["configure_logger"] = False
+    return cfg
+
+
+@pytest.fixture(scope="session")
+def engine(alembic_config: Config, database_url: str) -> Iterator[Engine]:
+    """A freshly migrated database for the whole session (production schema path: Alembic
+    migrations and psycopg 3, never `create_all` or SQLite)."""
+    command.downgrade(alembic_config, "base")
+    command.upgrade(alembic_config, "head")
+    eng = create_engine(database_url)
+    yield eng
+    eng.dispose()
