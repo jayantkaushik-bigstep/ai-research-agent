@@ -7,6 +7,7 @@ export const sampleReport: ReportDetail = {
   id: "rep-1",
   topic: "Heat pumps in cold climates",
   status: "awaiting_feedback",
+  kb_ingested: false,
   created_at: "2026-11-30T09:00:00Z",
   updated_at: "2026-11-30T09:20:00Z",
   sections: [

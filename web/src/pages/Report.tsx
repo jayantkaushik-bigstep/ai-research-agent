@@ -5,10 +5,11 @@ import { useMemo } from "react";
 import { useParams } from "react-router";
 
 import { useGetReportQuery } from "../api/reports";
+import { ChatWindow } from "../components/ChatWindow";
 import { ReferenceList } from "../components/ReferenceList";
 import { SectionView } from "../components/SectionView";
 
-/** A research report: sections in outline order, then the cited sources. */
+/** A research report: sections in outline order, the cited sources, then chat about it. */
 export function Report() {
   const { reportId = "" } = useParams();
   // currentData, not data: while another report loads, don't show the previous one.
@@ -46,6 +47,10 @@ export function Report() {
         />
       ))}
       <ReferenceList sources={report.sources} />
+      {/* Chat needs the finished sections to ingest (RP-43). */}
+      {(report.status === "awaiting_feedback" || report.status === "done") && (
+        <ChatWindow reportId={report.id} />
+      )}
     </>
   );
 }
