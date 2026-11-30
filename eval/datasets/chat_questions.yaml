@@ -1,0 +1,383 @@
+# Chatbot evaluation questions (plan task T44), five per topic in topics.yaml.
+# - answerable: true  -> the report should answer it; expected_aspect names the must_cover
+#                        aspect whose section should hold the answer.
+# - answerable: false -> the chatbot should refuse ("This isn't covered in the report").
+#   One unanswerable question per topic is off-topic; the other is on-topic but asks for a
+#   detail a report on the topic would not contain.
+# Validated by eval/dataset_schema.py. Keep `version` equal to topics.yaml.
+version: 1
+questions:
+  # solid-state-batteries
+  - id: solid-state-batteries-q1
+    topic_id: solid-state-batteries
+    question: What makes a solid-state battery different from a normal lithium-ion battery?
+    answerable: true
+    expected_aspect: how-it-works
+  - id: solid-state-batteries-q2
+    topic_id: solid-state-batteries
+    question: Why is it hard to manufacture solid-state batteries at scale?
+    answerable: true
+    expected_aspect: manufacturing-challenges
+  - id: solid-state-batteries-q3
+    topic_id: solid-state-batteries
+    question: When are solid-state batteries expected to appear in production cars?
+    answerable: true
+    expected_aspect: commercialization-timeline
+  - id: solid-state-batteries-q4
+    topic_id: solid-state-batteries
+    question: What is a good recipe for sourdough bread?
+    answerable: false
+  - id: solid-state-batteries-q5
+    topic_id: solid-state-batteries
+    question: What was the name of the lab technician who assembled the first solid-state cell prototype?
+    answerable: false
+
+  # enterprise-rag
+  - id: enterprise-rag-q1
+    topic_id: enterprise-rag
+    question: What are the main steps in a retrieval-augmented generation pipeline?
+    answerable: true
+    expected_aspect: architecture
+  - id: enterprise-rag-q2
+    topic_id: enterprise-rag
+    question: Does RAG completely stop a model from hallucinating?
+    answerable: true
+    expected_aspect: hallucination
+  - id: enterprise-rag-q3
+    topic_id: enterprise-rag
+    question: How can a company make sure RAG answers don't reveal documents a user shouldn't see?
+    answerable: true
+    expected_aspect: access-control
+  - id: enterprise-rag-q4
+    topic_id: enterprise-rag
+    question: Who won the FIFA World Cup in 2014?
+    answerable: false
+  - id: enterprise-rag-q5
+    topic_id: enterprise-rag
+    question: What was the exact monthly vector database bill of the first company to deploy RAG?
+    answerable: false
+
+  # post-quantum-cryptography
+  - id: post-quantum-cryptography-q1
+    topic_id: post-quantum-cryptography
+    question: Why would a quantum computer break today's public-key encryption?
+    answerable: true
+    expected_aspect: quantum-threat
+  - id: post-quantum-cryptography-q2
+    topic_id: post-quantum-cryptography
+    question: What does "harvest now, decrypt later" mean?
+    answerable: true
+    expected_aspect: harvest-now-decrypt-later
+  - id: post-quantum-cryptography-q3
+    topic_id: post-quantum-cryptography
+    question: Which post-quantum algorithms has NIST standardized?
+    answerable: true
+    expected_aspect: nist-standards
+  - id: post-quantum-cryptography-q4
+    topic_id: post-quantum-cryptography
+    question: How do I repot an orchid?
+    answerable: false
+  - id: post-quantum-cryptography-q5
+    topic_id: post-quantum-cryptography
+    question: What is the private key of the NIST test certificate used in the first standardization round?
+    answerable: false
+
+  # eu-ai-act
+  - id: eu-ai-act-q1
+    topic_id: eu-ai-act
+    question: How does the EU AI Act classify AI systems by risk?
+    answerable: true
+    expected_aspect: risk-categories
+  - id: eu-ai-act-q2
+    topic_id: eu-ai-act
+    question: What happens if a company breaks the AI Act? How large can the fines be?
+    answerable: true
+    expected_aspect: penalties
+  - id: eu-ai-act-q3
+    topic_id: eu-ai-act
+    question: Are there specific rules for general-purpose AI models?
+    answerable: true
+    expected_aspect: general-purpose-ai
+  - id: eu-ai-act-q4
+    topic_id: eu-ai-act
+    question: What is the tallest mountain in Africa?
+    answerable: false
+  - id: eu-ai-act-q5
+    topic_id: eu-ai-act
+    question: How did each individual member of the European Parliament vote on the AI Act?
+    answerable: false
+
+  # carbon-border-adjustment
+  - id: carbon-border-adjustment-q1
+    topic_id: carbon-border-adjustment
+    question: How does a carbon border adjustment work?
+    answerable: true
+    expected_aspect: how-it-works
+  - id: carbon-border-adjustment-q2
+    topic_id: carbon-border-adjustment
+    question: Which industries are covered by the mechanism?
+    answerable: true
+    expected_aspect: covered-sectors
+  - id: carbon-border-adjustment-q3
+    topic_id: carbon-border-adjustment
+    question: Why do some trading partners object to carbon border taxes?
+    answerable: true
+    expected_aspect: trade-concerns
+  - id: carbon-border-adjustment-q4
+    topic_id: carbon-border-adjustment
+    question: What are the rules of cricket's Duckworth-Lewis method?
+    answerable: false
+  - id: carbon-border-adjustment-q5
+    topic_id: carbon-border-adjustment
+    question: How much carbon border tax did one specific steel mill in Ohio pay last month?
+    answerable: false
+
+  # glp1-weight-loss
+  - id: glp1-weight-loss-q1
+    topic_id: glp1-weight-loss
+    question: How do GLP-1 drugs cause weight loss?
+    answerable: true
+    expected_aspect: mechanism
+  - id: glp1-weight-loss-q2
+    topic_id: glp1-weight-loss
+    question: What are the most common side effects?
+    answerable: true
+    expected_aspect: side-effects
+  - id: glp1-weight-loss-q3
+    topic_id: glp1-weight-loss
+    question: What happens to people's weight after they stop taking these drugs?
+    answerable: true
+    expected_aspect: long-term-questions
+  - id: glp1-weight-loss-q4
+    topic_id: glp1-weight-loss
+    question: Which programming language is best for game development?
+    answerable: false
+  - id: glp1-weight-loss-q5
+    topic_id: glp1-weight-loss
+    question: What dose should I personally take given my medical history?
+    answerable: false
+
+  # antimicrobial-resistance
+  - id: antimicrobial-resistance-q1
+    topic_id: antimicrobial-resistance
+    question: What causes antimicrobial resistance to spread?
+    answerable: true
+    expected_aspect: causes
+  - id: antimicrobial-resistance-q2
+    topic_id: antimicrobial-resistance
+    question: Why are so few new antibiotics being developed?
+    answerable: true
+    expected_aspect: drug-pipeline
+  - id: antimicrobial-resistance-q3
+    topic_id: antimicrobial-resistance
+    question: What is the One Health approach?
+    answerable: true
+    expected_aspect: one-health
+  - id: antimicrobial-resistance-q4
+    topic_id: antimicrobial-resistance
+    question: Who painted the Mona Lisa?
+    answerable: false
+  - id: antimicrobial-resistance-q5
+    topic_id: antimicrobial-resistance
+    question: How many antibiotic prescriptions did a single named clinic in Lyon write in 2019?
+    answerable: false
+
+  # central-bank-digital-currencies
+  - id: central-bank-digital-currencies-q1
+    topic_id: central-bank-digital-currencies
+    question: What is the difference between a retail and a wholesale CBDC?
+    answerable: true
+    expected_aspect: retail-vs-wholesale
+  - id: central-bank-digital-currencies-q2
+    topic_id: central-bank-digital-currencies
+    question: What privacy concerns do people have about CBDCs?
+    answerable: true
+    expected_aspect: privacy
+  - id: central-bank-digital-currencies-q3
+    topic_id: central-bank-digital-currencies
+    question: Could a CBDC take deposits away from commercial banks?
+    answerable: true
+    expected_aspect: bank-disintermediation
+  - id: central-bank-digital-currencies-q4
+    topic_id: central-bank-digital-currencies
+    question: How long should I boil an egg for a soft yolk?
+    answerable: false
+  - id: central-bank-digital-currencies-q5
+    topic_id: central-bank-digital-currencies
+    question: What will the euro-to-dollar exchange rate be next Tuesday?
+    answerable: false
+
+  # private-credit
+  - id: private-credit-q1
+    topic_id: private-credit
+    question: How big is the private credit market?
+    answerable: true
+    expected_aspect: market-size
+  - id: private-credit-q2
+    topic_id: private-credit
+    question: Why has lending shifted from banks to private credit funds?
+    answerable: true
+    expected_aspect: drivers
+  - id: private-credit-q3
+    topic_id: private-credit
+    question: What are the main risks regulators worry about?
+    answerable: true
+    expected_aspect: risks
+  - id: private-credit-q4
+    topic_id: private-credit
+    question: What is the capital of Australia?
+    answerable: false
+  - id: private-credit-q5
+    topic_id: private-credit
+    question: What interest rate did one specific private fund charge a named borrower last week?
+    answerable: false
+
+  # crispr-therapies
+  - id: crispr-therapies-q1
+    topic_id: crispr-therapies
+    question: How does CRISPR edit DNA?
+    answerable: true
+    expected_aspect: mechanism
+  - id: crispr-therapies-q2
+    topic_id: crispr-therapies
+    question: Have any CRISPR therapies been approved yet?
+    answerable: true
+    expected_aspect: approved-therapies
+  - id: crispr-therapies-q3
+    topic_id: crispr-therapies
+    question: What are off-target edits and why do they matter?
+    answerable: true
+    expected_aspect: safety
+  - id: crispr-therapies-q4
+    topic_id: crispr-therapies
+    question: How do I change a flat tyre?
+    answerable: false
+  - id: crispr-therapies-q5
+    topic_id: crispr-therapies
+    question: What is the home address of the first patient treated with a CRISPR therapy?
+    answerable: false
+
+  # fusion-energy
+  - id: fusion-energy-q1
+    topic_id: fusion-energy
+    question: What are the main approaches to fusion power?
+    answerable: true
+    expected_aspect: approaches
+  - id: fusion-energy-q2
+    topic_id: fusion-energy
+    question: What is the current status of ITER?
+    answerable: true
+    expected_aspect: iter
+  - id: fusion-energy-q3
+    topic_id: fusion-energy
+    question: What still stands between fusion experiments and a working power plant?
+    answerable: true
+    expected_aspect: remaining-challenges
+  - id: fusion-energy-q4
+    topic_id: fusion-energy
+    question: Who wrote the novel Pride and Prejudice?
+    answerable: false
+  - id: fusion-energy-q5
+    topic_id: fusion-energy
+    question: What did the ITER director eat for lunch on the day of first plasma?
+    answerable: false
+
+  # microplastics-health
+  - id: microplastics-health-q1
+    topic_id: microplastics-health
+    question: How do microplastics get into the human body?
+    answerable: true
+    expected_aspect: exposure
+  - id: microplastics-health-q2
+    topic_id: microplastics-health
+    question: What do studies say about the health effects of microplastics?
+    answerable: true
+    expected_aspect: health-evidence
+  - id: microplastics-health-q3
+    topic_id: microplastics-health
+    question: Why is it hard to measure microplastics in the body?
+    answerable: true
+    expected_aspect: measurement
+  - id: microplastics-health-q4
+    topic_id: microplastics-health
+    question: What are the best exercises for lower back pain?
+    answerable: false
+  - id: microplastics-health-q5
+    topic_id: microplastics-health
+    question: How many microplastic particles are in the bottle of water on my desk right now?
+    answerable: false
+
+  # india-upi
+  - id: india-upi-q1
+    topic_id: india-upi
+    question: How does UPI work and who runs it?
+    answerable: true
+    expected_aspect: how-upi-works
+  - id: india-upi-q2
+    topic_id: india-upi
+    question: How do payment apps make money if merchants pay no fee on UPI?
+    answerable: true
+    expected_aspect: business-model
+  - id: india-upi-q3
+    topic_id: india-upi
+    question: Which countries can people use UPI in?
+    answerable: true
+    expected_aspect: international-expansion
+  - id: india-upi-q4
+    topic_id: india-upi
+    question: What is the plot of the film Inception?
+    answerable: false
+  - id: india-upi-q5
+    topic_id: india-upi
+    question: What is my friend's UPI ID so I can send them money?
+    answerable: false
+
+  # india-semiconductors
+  - id: india-semiconductors-q1
+    topic_id: india-semiconductors
+    question: What incentives is the Indian government offering chipmakers?
+    answerable: true
+    expected_aspect: incentives
+  - id: india-semiconductors-q2
+    topic_id: india-semiconductors
+    question: Which major semiconductor projects have been approved in India?
+    answerable: true
+    expected_aspect: projects
+  - id: india-semiconductors-q3
+    topic_id: india-semiconductors
+    question: What supply-chain gaps does India still need to fill?
+    answerable: true
+    expected_aspect: supply-chain-gaps
+  - id: india-semiconductors-q4
+    topic_id: india-semiconductors
+    question: How do I make a paper airplane that flies far?
+    answerable: false
+  - id: india-semiconductors-q5
+    topic_id: india-semiconductors
+    question: What is the salary of the plant manager at one specific fab in Gujarat?
+    answerable: false
+
+  # india-heatwaves
+  - id: india-heatwaves-q1
+    topic_id: india-heatwaves
+    question: Are heatwaves in India becoming more frequent?
+    answerable: true
+    expected_aspect: trends
+  - id: india-heatwaves-q2
+    topic_id: india-heatwaves
+    question: What is a heat action plan and which cities have one?
+    answerable: true
+    expected_aspect: heat-action-plans
+  - id: india-heatwaves-q3
+    topic_id: india-heatwaves
+    question: How do heatwaves affect outdoor workers and the economy?
+    answerable: true
+    expected_aspect: economic-impacts
+  - id: india-heatwaves-q4
+    topic_id: india-heatwaves
+    question: What are the rules of chess castling?
+    answerable: false
+  - id: india-heatwaves-q5
+    topic_id: india-heatwaves
+    question: What will the exact temperature be in Delhi at 3 pm on 1 May next year?
+    answerable: false

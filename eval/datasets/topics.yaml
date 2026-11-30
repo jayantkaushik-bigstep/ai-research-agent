@@ -1,0 +1,235 @@
+# Evaluation topics for ResearchPilot (plan task T44).
+# Each topic lists the aspects a good report must cover; the coverage metric (T45) scores
+# the share of these aspects a generated report actually addresses.
+# Validated by eval/dataset_schema.py. Bump `version` (here and in chat_questions.yaml)
+# whenever the content changes, so LangSmith experiments stay comparable.
+version: 1
+topics:
+  # --- tech ---
+  - id: solid-state-batteries
+    domain: tech
+    topic: Solid-state batteries for electric vehicles
+    must_cover:
+      - id: how-it-works
+        description: How a solid-state cell differs from a lithium-ion cell with liquid electrolyte
+      - id: advantages
+        description: Claimed benefits such as energy density, charging speed and fire safety
+      - id: manufacturing-challenges
+        description: Barriers to mass production, e.g. dendrites, interfaces, yield and cost
+      - id: key-players
+        description: Main companies and automakers developing the technology
+      - id: commercialization-timeline
+        description: When solid-state cells are expected in production vehicles
+
+  - id: enterprise-rag
+    domain: tech
+    topic: Retrieval-augmented generation for enterprise search
+    must_cover:
+      - id: architecture
+        description: The retrieve-then-generate pipeline and its main components
+      - id: vector-search
+        description: Embeddings, vector databases and hybrid keyword plus vector retrieval
+      - id: hallucination
+        description: How grounding reduces, but does not remove, hallucinated answers
+      - id: evaluation
+        description: How RAG systems are evaluated, e.g. faithfulness and retrieval quality
+      - id: access-control
+        description: Keeping answers within what each user is allowed to see
+
+  - id: post-quantum-cryptography
+    domain: tech
+    topic: Migrating to post-quantum cryptography
+    must_cover:
+      - id: quantum-threat
+        description: Why large quantum computers break RSA and elliptic-curve cryptography
+      - id: harvest-now-decrypt-later
+        description: The risk of encrypted data being stored today and decrypted later
+      - id: nist-standards
+        description: The post-quantum algorithms standardized by NIST
+      - id: migration-challenges
+        description: Practical obstacles such as inventory, key sizes, performance and legacy systems
+      - id: adoption
+        description: Where post-quantum algorithms are already deployed
+
+  # --- policy ---
+  - id: eu-ai-act
+    domain: policy
+    topic: The EU AI Act and what it means for AI developers
+    must_cover:
+      - id: risk-categories
+        description: The risk-based classification, from prohibited to minimal-risk systems
+      - id: high-risk-obligations
+        description: Requirements for high-risk systems such as risk management and documentation
+      - id: general-purpose-ai
+        description: Rules for general-purpose AI models
+      - id: penalties
+        description: Enforcement bodies and the size of fines
+      - id: timeline
+        description: When the different obligations apply
+
+  - id: carbon-border-adjustment
+    domain: policy
+    topic: Carbon border adjustment mechanisms and global trade
+    must_cover:
+      - id: how-it-works
+        description: How a carbon border adjustment prices the emissions embedded in imports
+      - id: covered-sectors
+        description: Which products and sectors are covered
+      - id: trade-concerns
+        description: Objections from trading partners and questions of WTO compatibility
+      - id: exporter-impact
+        description: Effects on exporting countries and their industries
+      - id: timeline
+        description: The transitional and definitive phases
+
+  # --- health ---
+  - id: glp1-weight-loss
+    domain: health
+    topic: GLP-1 receptor agonists for weight loss
+    must_cover:
+      - id: mechanism
+        description: How GLP-1 drugs act on appetite and blood sugar
+      - id: efficacy
+        description: Weight loss reported in clinical trials
+      - id: side-effects
+        description: Common and serious adverse effects
+      - id: cost-and-access
+        description: Price, insurance coverage and supply shortages
+      - id: long-term-questions
+        description: Weight regain after stopping and unknown long-term effects
+
+  - id: antimicrobial-resistance
+    domain: health
+    topic: Antimicrobial resistance as a global health threat
+    must_cover:
+      - id: causes
+        description: Drivers such as antibiotic overuse in people and in agriculture
+      - id: burden
+        description: Estimated deaths and economic cost attributable to resistance
+      - id: drug-pipeline
+        description: Why few new antibiotics are being developed
+      - id: stewardship
+        description: Antibiotic stewardship and infection-prevention measures
+      - id: one-health
+        description: The One Health approach linking human, animal and environmental health
+
+  # --- finance ---
+  - id: central-bank-digital-currencies
+    domain: finance
+    topic: Central bank digital currencies
+    must_cover:
+      - id: retail-vs-wholesale
+        description: The difference between retail and wholesale CBDCs
+      - id: motivations
+        description: Why central banks are exploring CBDCs
+      - id: privacy
+        description: Privacy concerns and design responses
+      - id: bank-disintermediation
+        description: Effects on commercial bank deposits and lending
+      - id: pilots
+        description: Notable CBDC pilots and launches
+
+  - id: private-credit
+    domain: finance
+    topic: The growth of private credit markets
+    must_cover:
+      - id: market-size
+        description: The size and growth of the private credit market
+      - id: drivers
+        description: Why lending has moved from banks to private funds
+      - id: risks
+        description: Risks such as opacity, valuation and leverage
+      - id: regulation
+        description: How regulators view and supervise private credit
+
+  # --- science ---
+  - id: crispr-therapies
+    domain: science
+    topic: CRISPR gene-editing therapies
+    must_cover:
+      - id: mechanism
+        description: How CRISPR-Cas systems edit DNA
+      - id: approved-therapies
+        description: CRISPR-based therapies that have received regulatory approval
+      - id: delivery
+        description: The challenge of delivering editors to the right cells
+      - id: safety
+        description: Off-target edits and other safety concerns
+      - id: ethics
+        description: Ethical debates, including germline editing
+
+  - id: fusion-energy
+    domain: science
+    topic: Progress toward nuclear fusion power
+    must_cover:
+      - id: approaches
+        description: Main approaches such as tokamaks, stellarators and inertial confinement
+      - id: milestones
+        description: Recent experimental milestones, e.g. ignition and energy records
+      - id: iter
+        description: The status of the ITER project
+      - id: private-companies
+        description: The role of privately funded fusion companies
+      - id: remaining-challenges
+        description: Challenges such as materials, tritium supply and net electricity
+
+  - id: microplastics-health
+    domain: science
+    topic: Microplastics and human health
+    must_cover:
+      - id: sources
+        description: Where microplastics come from
+      - id: exposure
+        description: How people are exposed, e.g. food, water and air
+      - id: health-evidence
+        description: What current studies show about health effects
+      - id: measurement
+        description: Difficulties in measuring microplastics in the body and environment
+      - id: mitigation
+        description: Policies and measures to reduce microplastic pollution
+
+  # --- india ---
+  - id: india-upi
+    domain: india
+    topic: UPI and the growth of India's digital payments
+    must_cover:
+      - id: how-upi-works
+        description: How the Unified Payments Interface works and who operates it
+      - id: growth
+        description: Transaction volume and adoption over time
+      - id: business-model
+        description: The zero merchant-fee policy and its effect on providers
+      - id: international-expansion
+        description: Links between UPI and payment systems in other countries
+      - id: fraud
+        description: Fraud and security risks in UPI payments
+
+  - id: india-semiconductors
+    domain: india
+    topic: India's push to build semiconductor manufacturing
+    must_cover:
+      - id: incentives
+        description: Government incentive schemes for chip and display manufacturing
+      - id: projects
+        description: Major approved fabrication and assembly projects
+      - id: supply-chain-gaps
+        description: Gaps in the supply chain such as materials, water and power
+      - id: talent
+        description: Availability of skilled engineers and technicians
+      - id: global-context
+        description: How India's effort fits into global supply-chain diversification
+
+  - id: india-heatwaves
+    domain: india
+    topic: Heatwaves in India and how cities are adapting
+    must_cover:
+      - id: trends
+        description: Trends in heatwave frequency and intensity
+      - id: health-impacts
+        description: Heat-related illness and deaths
+      - id: economic-impacts
+        description: Effects on outdoor work, productivity and agriculture
+      - id: heat-action-plans
+        description: City and state heat action plans
+      - id: urban-adaptation
+        description: Measures such as cool roofs, green cover and early warning systems
