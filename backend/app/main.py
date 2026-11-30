@@ -12,11 +12,13 @@
 
 import asyncio
 import logging
+import math
 import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from http import HTTPStatus
 
 import redis.asyncio as aioredis
@@ -34,7 +36,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.config import Settings, get_settings
 from app.logs import configure_logging, request_id_var
-from app.schemas.system import ErrorBody, Health, Readiness
+from app.quota import QuotaExceeded, ReportNotFound
+from app.schemas.system import ErrorBody, Health, QuotaErrorBody, Readiness
 
 logger = logging.getLogger("app")
 access_logger = logging.getLogger("app.access")
@@ -111,6 +114,21 @@ async def _validation_error(request: Request, exc: Exception) -> JSONResponse:
     return error_response(422, "Invalid request")
 
 
+async def _not_found(request: Request, exc: Exception) -> JSONResponse:
+    """Missing and someone else's resources look the same (Contract 3: 404, not 403)."""
+    return error_response(404, "Not found")
+
+
+async def _quota_exceeded(request: Request, exc: QuotaExceeded) -> JSONResponse:
+    """429 with when the limit resets, as a body field and a standard Retry-After header."""
+    body = QuotaErrorBody(error=exc.message, request_id=request_id_var.get(), reset_at=exc.reset_at)
+    headers = {}
+    if exc.reset_at is not None:
+        seconds = (exc.reset_at - datetime.now(UTC)).total_seconds()
+        headers["Retry-After"] = str(max(1, math.ceil(seconds)))
+    return JSONResponse(body.model_dump(mode="json"), status_code=429, headers=headers)
+
+
 async def _check(name: str, probe: Awaitable[object]) -> str:
     try:
         async with asyncio.timeout(READY_TIMEOUT_S):
@@ -172,11 +190,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
         # Every error, validation errors included, has the ErrorBody shape.
-        responses={"default": {"model": ErrorBody, "description": "Error"}},
+        responses={
+            "default": {"model": ErrorBody, "description": "Error"},
+            429: {"model": QuotaErrorBody, "description": "A quota is used up"},
+        },
     )
     app.add_middleware(RequestContextMiddleware)
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _validation_error)
+    app.add_exception_handler(QuotaExceeded, _quota_exceeded)
+    app.add_exception_handler(ReportNotFound, _not_found)
 
     @app.get("/api/health", response_model=Health, tags=["system"])
     async def health() -> Health:

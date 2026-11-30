@@ -144,6 +144,7 @@ def test_unknown_values_rejected(overrides: dict[str, object]) -> None:
         {"gemini_tpm": -5},
         {"llm_timeout_s": 0},
         {"search_timeout_s": 0},
+        {"llm_calls_per_day": 0},
     ],
 )
 def test_out_of_range_numbers_rejected(overrides: dict[str, object]) -> None:
