@@ -2,6 +2,7 @@ import { http, HttpResponse } from "msw";
 
 import type { Schemas } from "../api/baseApi";
 import type { Quota, ReportSummary } from "../api/reports";
+import { reportHandlers } from "./reports";
 
 export const sampleReports: ReportSummary[] = [
   {
@@ -46,4 +47,5 @@ export const handlers = [
   // RP-26 (live progress). The report's event stream is an EventSource, faked in tests with
   // src/test/fakeEventSource.ts because jsdom has no EventSource.
   http.post("/api/reports/:id/retry", () => new HttpResponse(null, { status: 202 })),
+  ...reportHandlers,
 ];

@@ -8,6 +8,12 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
 
 ## Patterns
 
+- **Text-matched citation markers** (near-miss, RP-28 review) — the report view turned every
+  literal `[n]` into a clickable citation to `Sn`, so a footnote copied from a web page, an
+  escaped `\[n\]`, or a markdown reference definition (`[1]: https://…`) could link a sentence to a
+  source it never cited, or to an unfetched URL → a marker links only to a label in the section's
+  `source_labels`; reference definitions are dropped before rendering; content renders no links or
+  images; tests cover a gap in labels, a report source the section doesn't cite, and a definition.
 - **Eval metrics that silently cover the wrong runs** (near-miss, RP-47 review) — LangSmith's
   `runs.query_v2` looks back only one day unless `min_start_time` is set, and the research,
   analysis and chat graphs share one `report_id`, so a "per report" latency/token number can

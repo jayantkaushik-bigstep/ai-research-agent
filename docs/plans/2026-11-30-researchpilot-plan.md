@@ -349,6 +349,7 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
   - failed fetch excluded
   - passage ranking order
   - zero usable sources → section `status="insufficient_sources"` with a visible note, not an empty section
+- (Added during RP-11: search takes results round-robin across the section's queries, dedupes them across queries, and caps per **host** with `www.` folded (`blog.x.com` and `x.com` count apart). Read fetches every candidate, embeds at most 40 passages per page, drops passages under 80 characters, and picks the top passages greedily by score while capping distinct sources at 5. `source_key` is `sk_` + the first 16 hex characters of the URL's SHA-256. Evidence ids are a content hash (`e` + 10 hex characters of SHA-256 over source key + text), not `e1..eN`, so a re-read for a section edit (T16) gives the same passage the same id and an old id can never point at a different passage; a passage repeated on a page is cited once. Output: `{"evidence", "sources"}`, or `{"evidence": [], "sections": {id: insufficient draft}}`; the new `Candidate` schema in `state.py` carries search results to read. For T15: the checkpointer warns on deserializing unregistered types (`Candidate`, `Evidence`, `SourceRecord`, `SectionDraft`, `SectionStatus`), so build `AsyncPostgresSaver` with a serializer whose `allowed_msgpack_modules` lists them.)
 - Deps: T6, T7, T8, T9 · Completeness 9/10
 
 **T12. write node**

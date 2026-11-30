@@ -75,6 +75,15 @@ class SectionDraft(BaseModel):
     note: str | None = None
 
 
+class Candidate(BaseModel):
+    """A search result the read node may fetch (normalized URL). Never cited: only a page that
+    was fetched successfully becomes a `SourceRecord`."""
+
+    url: str
+    domain: str
+    title: str | None = None
+
+
 class SourceRecord(BaseModel):
     """A successfully fetched page, keyed in state by `source_key`. Labels are assigned later."""
 
