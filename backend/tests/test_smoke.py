@@ -1,0 +1,19 @@
+"""Smoke test: the app package and its boundary packages import cleanly (RP-1)."""
+
+import importlib
+
+import pytest
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        "app",
+        "app.api",
+        "app.agents",
+        "app.agents.research",
+        "app.agents.research.nodes",
+    ],
+)
+def test_package_imports(module: str) -> None:
+    assert importlib.import_module(module) is not None
