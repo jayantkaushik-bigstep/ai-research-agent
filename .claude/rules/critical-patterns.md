@@ -34,6 +34,17 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
   answer while the report is paused at feedback again), and check that the test fails with the
   key check disabled.
 
+- **Client-chosen ids reaching row ids** (near-miss, RP-21 review) — the outline approval kept
+  any UUID the client sent as a section id, and assemble uses those ids as `sections.id`, so an id
+  naming another report's section could break that report's assembly for good or write to the
+  other report's links and claims → the API keeps only ids of the planned outline (from the
+  checkpoint) and mints the rest; tests send another report's section id.
+- **Concurrency tests whose requests never overlap** (near-miss, RP-21 review) — `asyncio.gather`
+  of in-process requests ran one after another, so the "two approvals, one job" test stayed green
+  with the row lock (`FOR UPDATE`) removed → start the second request from inside the first's
+  open transaction (e.g. its enqueue hook), assert it waits, and check the test fails with the
+  lock removed.
+
 ## Watch-list
 
 Risks for this project that haven't bitten yet:

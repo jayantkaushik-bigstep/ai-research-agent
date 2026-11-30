@@ -4,8 +4,9 @@ Cases: a first assembly writes sections (version 1), section versions, labelled 
 and claims; a revision of one section gives only that section a new version, keeps every label
 and leaves the other section byte-identical; a failure during the write rolls everything back,
 leaving the previous version intact; another user's report is a ReportNotFound and nothing is
-written; an ingested report re-ingests only the changed sections in the same transaction
-(a failed re-ingest rolls the assembly back).
+written; a targeted section that comes out unchanged keeps its version but gets its status
+back from `drafting`; an ingested report re-ingests only the changed sections in the same
+transaction (a failed re-ingest rolls the assembly back).
 
 The node commits on its own sessions, so each test creates its own user and report and
 deletes them afterwards (the rest cascades).
@@ -15,7 +16,7 @@ import uuid
 from collections.abc import AsyncIterator
 
 import pytest
-from sqlalchemy import Engine, delete, insert, select
+from sqlalchemy import Engine, delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.agents.research.nodes import assemble
@@ -211,6 +212,27 @@ async def test_revision_versions_only_the_edited_section_and_keeps_labels(sessio
     assert (A, 2, "cite more") in after["versions"] and (B, 2, None) not in after["versions"]
     assert (A, 1, "Alpha.") in after["claims"] and (A, 2, "Alpha, revised.") in after["claims"]
     assert sorted(link for link in after["links"] if link[0] == A) == [(A, "S1"), (A, "S3")]
+
+    # A targeted section that re-runs to the same text keeps its version, but the `drafting`
+    # status the API set when it accepted the request is replaced by the draft's (RP-21).
+    async with sessions() as s, s.begin():
+        await s.execute(
+            update(Section).where(Section.id == uuid.UUID(hex=B)).values(status="drafting")
+        )
+    same = FeedbackAction(action="edit_section", section_ids=[B], instructions="again")
+    await assemble_report(
+        make_state(
+            owner,
+            section(A, "Alpha, revised.", ["z", "x"]),
+            section(B, "Beta.", ["y"]),
+            feedback=same,
+        ),
+        config(sessions),
+    )
+    assert (await snapshot(sessions, owner[1]))["sections"] == after["sections"]
+    async with sessions() as s:
+        status = await s.scalar(select(Section.status).where(Section.id == uuid.UUID(hex=B)))
+    assert status == SectionStatus.weak
 
 
 async def test_failure_during_write_rolls_back_to_the_previous_version(

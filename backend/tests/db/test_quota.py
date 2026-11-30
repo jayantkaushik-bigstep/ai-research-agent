@@ -64,6 +64,12 @@ async def test_daily_cap_is_enforced_with_reset_at_next_utc_midnight(
 ) -> None:
     user = users[0]
     s = make(reports_per_day=2)
+    async with sessions() as session:  # what the dashboard shows (GET /api/quota, RP-21)
+        assert await quota.reports_today(session, user, settings=s, now=NOON) == (
+            0,
+            2,
+            MIDNIGHT_AFTER_NOON,
+        )
     assert await _consume(sessions, user, "reports", settings=s, now=NOON) == 1
     assert await _consume(sessions, user, "reports", settings=s, now=NOON) == 2
     with pytest.raises(QuotaExceeded) as exc:
@@ -75,6 +81,9 @@ async def test_daily_cap_is_enforced_with_reset_at_next_utc_midnight(
     )
     assert exc.value.message == "Daily report limit reached"
     assert await _usage(sessions, user) == [(NOON.date(), 2, 0, 0)]  # refused use not counted
+    async with sessions() as session:
+        assert (await quota.reports_today(session, user, settings=s, now=NOON))[0] == 2
+        assert (await quota.reports_today(session, user, settings=s, now=NEXT_DAY))[0] == 0
 
 
 async def test_new_utc_day_starts_over(

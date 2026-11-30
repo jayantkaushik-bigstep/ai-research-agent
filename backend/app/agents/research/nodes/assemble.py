@@ -249,6 +249,12 @@ async def assemble_report(state: ResearchState, config: RunnableConfig | None = 
             removed=removed,
         )
         changed_ids = [s.id for s in changed]
+        # A targeted section that came out unchanged gets no new version, but its status is
+        # still written: the API marks it `drafting` when it accepts the request (RP-21), and
+        # it must not stay that way.
+        for s in assembly.sections:
+            if s.id in targeted and s.id not in changed_ids:
+                await reports.set_section_status(session, user_id, report_id, s.id, s.status)
         if report.kb_ingested and changed_ids:
             # Same transaction: the chatbot never sees new sections with old chunks, and a
             # failed re-ingest rolls the whole assembly back.
