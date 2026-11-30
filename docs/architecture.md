@@ -22,15 +22,18 @@ graph TD;
 	human_outline(human_outline)
 	assemble(assemble)
 	human_feedback(human_feedback)
+	route_feedback(route_feedback)
 	__end__([<p>__end__</p>]):::last
 	__start__ --> plan_outline;
 	assemble --> human_feedback;
-	human_feedback -.-> __end__;
-	human_feedback -.-> section_worker\3agen_queries;
+	human_feedback --> route_feedback;
 	human_outline -.-> section_worker\3agen_queries;
 	plan_outline --> human_outline;
+	route_feedback -.-> __end__;
+	route_feedback -.-> assemble;
+	route_feedback -.-> human_feedback;
+	route_feedback -.-> section_worker\3agen_queries;
 	section_worker\3a__end__ --> assemble;
-	human_feedback -.-> human_feedback;
 	subgraph section_worker
 	section_worker\3agen_queries(gen_queries)
 	section_worker\3asearch(search)

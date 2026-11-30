@@ -71,6 +71,8 @@ class ReadInput(TypedDict):
     section: OutlineSection
     candidates: list[Candidate]
     report_id: NotRequired[str]
+    # Raised for a "more detail" edit (RP-16); MAX_PASSAGES otherwise.
+    max_passages: NotRequired[int]
 
 
 class ReadOutput(TypedDict, total=False):
@@ -130,6 +132,7 @@ async def read_section(state: ReadInput) -> ReadOutput:
     # sorted() is stable, so equal scores keep search rank, then page order.
     ranked = [passages[i] for i in sorted(range(len(passages)), key=lambda i: -scores[i])]
 
+    max_passages = state.get("max_passages", MAX_PASSAGES)
     evidence: list[Evidence] = []
     sources: dict[str, SourceRecord] = {}
     for passage in ranked:
@@ -147,7 +150,7 @@ async def read_section(state: ReadInput) -> ReadOutput:
                 title=passage.candidate.title,
             )
         evidence.append(Evidence(id=passage_id, source_key=key, text=passage.text))
-        if len(evidence) == MAX_PASSAGES:
+        if len(evidence) == max_passages:
             break
 
     logger.info(
