@@ -8,7 +8,12 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
 
 ## Patterns
 
-None yet. Move a watch-list item up the first time it bites.
+- **Eval metrics that silently cover the wrong runs** (near-miss, RP-47 review) — LangSmith's
+  `runs.query_v2` looks back only one day unless `min_start_time` is set, and the research,
+  analysis and chat graphs share one `report_id`, so a "per report" latency/token number can
+  quietly drop older runs or mix in chat turns → always pass an explicit start time, state
+  which root graphs are measured in the output, and report failed or usage-less LLM calls as
+  their own counts instead of folding them into totals.
 
 ## Watch-list
 

@@ -1,0 +1,482 @@
+{
+ "_note": "Synthetic runs in the shape client.runs.query_v2(...) returns (validated with langsmith.types.Run in the tests). Not recorded from a real project; no real ids, keys or user data.",
+ "runs": [
+  {
+   "id": "a1",
+   "trace_id": "t-a1",
+   "name": "research",
+   "run_type": "CHAIN",
+   "is_root": true,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": 10.0,
+   "tags": [
+    "researchpilot",
+    "pipeline:v2"
+   ],
+   "metadata": {
+    "pipeline_version": "v2",
+    "user_hash": "0123456789abcdef",
+    "report_id": "rep-a"
+   },
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "total_tokens": null,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "a1-llm",
+   "trace_id": "t-a1",
+   "name": "ChatModel",
+   "run_type": "LLM",
+   "is_root": false,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": null,
+   "tags": [
+    "researchpilot",
+    "pipeline:v2"
+   ],
+   "metadata": {
+    "ls_model_name": "model-fast",
+    "ls_provider": "synthetic",
+    "user_hash": "0123456789abcdef"
+   },
+   "prompt_tokens": 100,
+   "completion_tokens": 50,
+   "total_tokens": 150,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "a1-search",
+   "trace_id": "t-a1",
+   "name": "search",
+   "run_type": "CHAIN",
+   "is_root": false,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": null,
+   "tags": [
+    "researchpilot",
+    "pipeline:v2"
+   ],
+   "metadata": {},
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "total_tokens": null,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "a1-fetch1",
+   "trace_id": "t-a1",
+   "name": "fetch",
+   "run_type": "TOOL",
+   "is_root": false,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": null,
+   "tags": [
+    "researchpilot",
+    "pipeline:v2"
+   ],
+   "metadata": {},
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "total_tokens": null,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "a1-fetch2",
+   "trace_id": "t-a1",
+   "name": "fetch",
+   "run_type": "TOOL",
+   "is_root": false,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": null,
+   "tags": [
+    "researchpilot",
+    "pipeline:v2"
+   ],
+   "metadata": {},
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "total_tokens": null,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "a1-prompt",
+   "trace_id": "t-a1",
+   "name": "ChatPromptTemplate",
+   "run_type": "PROMPT",
+   "is_root": false,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": null,
+   "tags": [
+    "researchpilot",
+    "pipeline:v2"
+   ],
+   "metadata": {},
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "total_tokens": null,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "a2",
+   "trace_id": "t-a2",
+   "name": "research",
+   "run_type": "CHAIN",
+   "is_root": true,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": 30.0,
+   "tags": [
+    "researchpilot",
+    "pipeline:v2"
+   ],
+   "metadata": {
+    "pipeline_version": "v2",
+    "user_hash": "0123456789abcdef",
+    "report_id": "rep-a"
+   },
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "total_tokens": null,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "a2-llm",
+   "trace_id": "t-a2",
+   "name": "ChatModel",
+   "run_type": "LLM",
+   "is_root": false,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": null,
+   "tags": [
+    "researchpilot",
+    "pipeline:v2"
+   ],
+   "metadata": {
+    "ls_model_name": "model-strong",
+    "ls_provider": "synthetic",
+    "user_hash": "0123456789abcdef"
+   },
+   "prompt_tokens": 200,
+   "completion_tokens": 100,
+   "total_tokens": 300,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "a2-llm-nousage",
+   "trace_id": "t-a2",
+   "name": "ChatModel",
+   "run_type": "LLM",
+   "is_root": false,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": null,
+   "tags": [
+    "researchpilot",
+    "pipeline:v2"
+   ],
+   "metadata": {
+    "ls_model_name": "model-fast",
+    "ls_provider": "synthetic",
+    "user_hash": "0123456789abcdef"
+   },
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "total_tokens": null,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "a2-llm-429",
+   "trace_id": "t-a2",
+   "name": "ChatModel",
+   "run_type": "LLM",
+   "is_root": false,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": null,
+   "tags": [
+    "researchpilot",
+    "pipeline:v2"
+   ],
+   "metadata": {
+    "ls_model_name": "model-fast",
+    "ls_provider": "synthetic",
+    "user_hash": "0123456789abcdef"
+   },
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "total_tokens": null,
+   "status": "ERROR"
+  },
+  {
+   "id": "a2-fetch",
+   "trace_id": "t-a2",
+   "name": "fetch",
+   "run_type": "TOOL",
+   "is_root": false,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": null,
+   "tags": [
+    "researchpilot",
+    "pipeline:v2"
+   ],
+   "metadata": {},
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "total_tokens": null,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "b1",
+   "trace_id": "t-b1",
+   "name": "research",
+   "run_type": "CHAIN",
+   "is_root": true,
+   "start_time": "2026-11-30T11:00:00+00:00",
+   "end_time": "2026-11-30T11:00:20+00:00",
+   "latency_seconds": null,
+   "tags": [
+    "researchpilot",
+    "pipeline:v2"
+   ],
+   "metadata": {
+    "pipeline_version": "v2",
+    "user_hash": "0123456789abcdef",
+    "report_id": "rep-b"
+   },
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "total_tokens": null,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "b1-llm-total-only",
+   "trace_id": "t-b1",
+   "name": "ChatModel",
+   "run_type": "LLM",
+   "is_root": false,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": null,
+   "tags": [
+    "researchpilot",
+    "pipeline:v2"
+   ],
+   "metadata": {
+    "ls_model_name": "model-fast",
+    "ls_provider": "synthetic",
+    "user_hash": "0123456789abcdef"
+   },
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "total_tokens": 80,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "b1-llm-unpriced",
+   "trace_id": "t-b1",
+   "name": "ChatModel",
+   "run_type": "LLM",
+   "is_root": false,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": null,
+   "tags": [
+    "researchpilot",
+    "pipeline:v2"
+   ],
+   "metadata": {
+    "ls_model_name": "model-unpriced",
+    "ls_provider": "synthetic",
+    "user_hash": "0123456789abcdef"
+   },
+   "prompt_tokens": 10,
+   "completion_tokens": 5,
+   "total_tokens": null,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "d1",
+   "trace_id": "t-d1",
+   "name": "research",
+   "run_type": "CHAIN",
+   "is_root": true,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": null,
+   "tags": [
+    "researchpilot",
+    "pipeline:v2",
+    "exp:smoke"
+   ],
+   "metadata": {
+    "pipeline_version": "v2",
+    "user_hash": "0123456789abcdef"
+   },
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "total_tokens": null,
+   "status": "PENDING"
+  },
+  {
+   "id": "d1-search",
+   "trace_id": "t-d1",
+   "name": "search",
+   "run_type": "RETRIEVER",
+   "is_root": false,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": null,
+   "tags": [
+    "researchpilot",
+    "pipeline:v2",
+    "exp:smoke"
+   ],
+   "metadata": {},
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "total_tokens": null,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "c1",
+   "trace_id": "t-c1",
+   "name": "research",
+   "run_type": "CHAIN",
+   "is_root": true,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": 5.0,
+   "tags": [
+    "researchpilot",
+    "pipeline:v1"
+   ],
+   "metadata": {
+    "pipeline_version": "v1",
+    "user_hash": "0123456789abcdef",
+    "report_id": "rep-c"
+   },
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "total_tokens": null,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "c1-llm",
+   "trace_id": "t-c1",
+   "name": "ChatModel",
+   "run_type": "LLM",
+   "is_root": false,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": null,
+   "tags": [
+    "researchpilot",
+    "pipeline:v1"
+   ],
+   "metadata": {
+    "ls_model_name": "model-fast",
+    "ls_provider": "synthetic",
+    "user_hash": "0123456789abcdef"
+   },
+   "prompt_tokens": 1000,
+   "completion_tokens": 500,
+   "total_tokens": 1500,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "c2",
+   "trace_id": "t-c2",
+   "name": "chat",
+   "run_type": "CHAIN",
+   "is_root": true,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": 2.0,
+   "tags": [
+    "researchpilot",
+    "pipeline:v1"
+   ],
+   "metadata": {
+    "pipeline_version": "v1",
+    "user_hash": "0123456789abcdef",
+    "report_id": "rep-c"
+   },
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "total_tokens": null,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "c2-llm",
+   "trace_id": "t-c2",
+   "name": "ChatModel",
+   "run_type": "LLM",
+   "is_root": false,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": null,
+   "tags": [
+    "researchpilot",
+    "pipeline:v1"
+   ],
+   "metadata": {
+    "ls_model_name": "model-fast",
+    "ls_provider": "synthetic",
+    "user_hash": "0123456789abcdef"
+   },
+   "prompt_tokens": 10,
+   "completion_tokens": 10,
+   "total_tokens": 20,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "o1",
+   "trace_id": "t-o1",
+   "name": "other",
+   "run_type": "CHAIN",
+   "is_root": true,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": 99.0,
+   "tags": [
+    "other"
+   ],
+   "metadata": {},
+   "prompt_tokens": null,
+   "completion_tokens": null,
+   "total_tokens": null,
+   "status": "SUCCESS"
+  },
+  {
+   "id": "o1-llm",
+   "trace_id": "t-o1",
+   "name": "ChatModel",
+   "run_type": "LLM",
+   "is_root": false,
+   "start_time": "2026-11-30T10:00:00+00:00",
+   "end_time": null,
+   "latency_seconds": null,
+   "tags": [
+    "other"
+   ],
+   "metadata": {
+    "ls_model_name": "model-fast",
+    "ls_provider": "synthetic",
+    "user_hash": "0123456789abcdef"
+   },
+   "prompt_tokens": 5,
+   "completion_tokens": 5,
+   "total_tokens": 10,
+   "status": "SUCCESS"
+  }
+ ]
+}

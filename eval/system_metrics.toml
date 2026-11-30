@@ -1,0 +1,30 @@
+# Settings for system_metrics.py (T47). Read at run time; nothing here is hardcoded in the logic.
+
+# Prices in USD per 1,000,000 tokens, keyed by the model name LangChain records as
+# `ls_model_name` on each LLM run (the model names set in the backend .env).
+# Fill each entry from the provider's current pricing page and note the date you read it.
+# Leave a model out rather than guessing: its calls are then listed as unpriced and the
+# cost is reported as partial.
+#
+# Example shape (not a real price):
+#   "provider-model-name" = { input_per_mtok = 0.0, output_per_mtok = 0.0 }
+[prices]
+
+# How runs inside a traced report are counted as LLM / search / fetch calls. A run counts as
+# a kind when its run_type is listed (any case) or its name is listed (exact, case-sensitive;
+# the same rules filter the LangSmith query, so unmatched runs are never downloaded).
+# LangChain chat models trace as run_type "llm"; failed attempts are counted and reported apart.
+# Search and fetch are counted by run name, so these names must match what the research graph
+# and providers trace. A "search" call is one traced run with that name (e.g. one `search`
+# node run per section), not one request to ddgs/Tavily/Wikipedia.
+[call_kinds.llm]
+run_types = ["llm"]
+names = []
+
+[call_kinds.search]
+run_types = []
+names = ["search"]
+
+[call_kinds.fetch]
+run_types = []
+names = ["fetch"]
