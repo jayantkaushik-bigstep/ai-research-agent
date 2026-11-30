@@ -1,5 +1,6 @@
 BACKEND := backend
 UV := uv run --project $(BACKEND)
+COMPOSE := docker compose -f deploy/docker-compose.yml
 
 # Throwaway Postgres + pgvector for the DB tests. Separate from the dev database, and bound to
 # localhost on a high port so it doesn't clash with other local Postgres instances.
@@ -7,14 +8,29 @@ TEST_DB_CONTAINER := researchpilot-test-db
 TEST_DB_PORT ?= 55433
 TEST_DATABASE_URL ?= postgresql+psycopg://researchpilot:researchpilot@127.0.0.1:$(TEST_DB_PORT)/researchpilot_test
 
-.PHONY: help install lint format test check test-db test-db-down
+.PHONY: help install up down migrate dev-api dev-worker lint format test check test-db test-db-down
 
 help: ## List available targets
-	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-10s %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-12s %s\n", $$1, $$2}'
 
 install: ## Install backend dependencies and the git pre-commit hooks
 	cd $(BACKEND) && uv sync
 	$(UV) pre-commit install
+
+up: ## Start local Postgres + Redis and wait until both are healthy
+	$(COMPOSE) up -d --wait
+
+down: ## Stop local Postgres + Redis (data volumes are kept)
+	$(COMPOSE) down
+
+migrate: ## Apply database migrations to the dev database (needs `make up`)
+	cd $(BACKEND) && uv run alembic upgrade head
+
+dev-api: ## Run the API with auto-reload on :8000 (app.main arrives with RP-22)
+	cd $(BACKEND) && uv run uvicorn app.main:app --reload --port 8000
+
+dev-worker: ## Run the arq worker (app.worker arrives with RP-20)
+	cd $(BACKEND) && uv run arq app.worker.main.WorkerSettings
 
 lint: ## Ruff lint + format check, and import boundary contracts
 	cd $(BACKEND) && uv run ruff check . && uv run ruff format --check . && uv run lint-imports
