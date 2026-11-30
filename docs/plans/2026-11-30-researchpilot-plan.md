@@ -238,7 +238,7 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
   - `SEARCH_PROVIDER`, `TAVILY_API_KEY`, `GROQ_API_KEY`, `GOOGLE_API_KEY`
   - `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`
   - `PIPELINE_VERSION`, `VERIFY_ENABLED`
-  - `REPORTS_PER_DAY`, `CHAT_MSGS_PER_DAY`, `CHAT_MIN_SCORE`
+  - `REPORTS_PER_DAY`, `CHAT_MSGS_PER_DAY`, `ANALYSES_PER_DAY` (RP-37), `CHAT_MIN_SCORE`
 - Model names live only in `.env`, never in code.
 - Tests: `tests/test_config.py`:
   - `ENV=prod` with a missing `JWT_SECRET` or a provider key raises at startup
@@ -582,11 +582,18 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 - `POST /api/reports/{id}/analysis` enqueues the job (counts against quota).
 - `GET` returns the latest result plus `stale`.
 - Tests: needs at least one completed section (409 otherwise); ownership; quota
+- (Updated during RP-37, the contract T38 builds against; types are in the generated `web/src/api/types.ts`:
+  - **`POST /api/reports/{id}/analysis`**, no body → **202, no body**. Accepted only when the report is `awaiting_feedback` or `done` **and** has at least one completed section (`ready` or `weak`, with content; the analysis graph's own rule) **and** no analysis of it is queued or running. Otherwise **409** `{error, request_id}`: wrong state, nothing to analyse, or already running (nothing is counted). **404** for an unknown or another user's report. **429** `{error, request_id, reset_at}` when the user's daily analysis cap (`ANALYSES_PER_DAY`, new, default 10, a new `usage.analyses` counter, migration `0003`) or the global LLM budget is used up. **503** when the job queue is down (nothing is counted). Same accept pattern as T21 (helpers now in `app/api/accept.py`): lock the report row, state guard, completed-section check, quotas, enqueue `run_analysis`, commit; a refused or failed enqueue rolls the quota back. The job is enqueued under the fixed id `analysis:{report_id}`, so arq refuses a second one while one is queued or running; `run_analysis` keeps no result (`keep_result=0`), so the id is free again when it ends. The report's status doesn't change. Known gap: a job that dies on its last try (the worker shut down `MAX_TRIES` times mid-run) has its failure kept by arq for the worker's `keep_result` (an hour), and requests get the 409 until then.
+  - **Result:** the worker sends the SSE event `analysis` `{status: "done", analysis_id}` or `{status: "failed", message}` (T20); then refetch `GET`. `GET` shows no "running" state; a `POST` while one runs gets the 409 above (e.g. after a reload or from a second tab). After its own 202 the client treats as the answer only an `analysis` event whose SSE id is greater than the last id it had seen before the `POST` (the stream replays older ones), or a `GET` returning a new `id`.
+  - **`GET /api/reports/{id}/analysis`** → **200** with the latest analysis, or **`null`** if the report was never analysed; **404** for an unknown or another user's report. Shape (`Analysis`):
+    `{id, created_at, stale, overall: {sentiment, justification} | null, sections: [{section_id, sentiment, rationale}], sources: [{label, sentiment, rationale}], recommendations: {takeaways, opportunities, risks, next_steps}, missing: [{part, reason}], dropped_items}`, where every recommendation item is `{text, section_ids, source_labels}` and `sentiment` is `positive | neutral | negative`. `section_id`/`section_ids` are the UUIDs of `GET /api/reports/{id}`'s `sections[].id`; `label`/`source_labels` are its `sources[].label` (`S1`…). Sections are in report order, sources in label order. A part the analysis couldn't produce is absent (`overall` null, a section or source missing from its list) and named in `missing` (`part` is `section:<id>`, `source:<label>`, `overall` or `recommendations`). A stale analysis may refer to a section or source the report no longer shows: the UI leaves that ref out (unknown refs are ignored, as in T36).
+  - **`stale`** is true once the report changed since the analysis ran (any section's title, position, status, version, content or cited labels, or a cited source's URL: RP-36's `report_hash`), so the UI shows the banner with a re-run.)
 - Deps: T20, T21, T36 · Completeness 9/10
 
 **T38. Analysis UI**
 - Create: `components/SentimentPanel.tsx`, `components/Recommendations.tsx`.
 - Refs scroll to the section or source; a stale banner offers a re-run.
+- (Updated during RP-38: built against the T37 contract ("Updated during RP-37"); hand-written types in `web/src/api/analysis.ts` until the analysis endpoints reach main and `npm run gen:api` regenerates `types.ts`. `components/AnalysisPanel.tsx` shows the panel between the references and the chat while the report is `awaiting_feedback` or `done`, and renders `SentimentPanel` (overall, then sections in report order, then sources in label order, each with its justification) and `Recommendations` (takeaways, opportunities, risks, next steps). Ref chips scroll to and focus the section heading or the reference item (shared ids in `components/reportRefs.ts`). A ref to a section or source the report no longer has is not shown, and sentiments for them are skipped. All analysis text is plain text. Run is locked from the 202 until the job's `analysis` event: `useRunEvents` now parses `analysis` events and, with `closeWhenDone: false`, stays open after `done`. Run waits for the stream's first replayed event; an outcome then counts only if it is newer than the last event seen at the click and, when `done`, names an analysis other than the one shown. So replayed history doesn't end the wait, except an old `failed` replayed in the moment between the first replayed event and the end of the replay (SSE doesn't mark where the replay ends). `done` refetches `GET`. `failed` shows the job's message. After 3 minutes with no event, Run unlocks and the panel says the analysis is taking longer; a later outcome still shows. `stale` is re-read on mount and whenever the report's `updated_at` changes, and shows a banner with "Re-run analysis". A 429 shows the server's `error` and its `reset_at`; a 409 shows the server's `error`.)
 - Tests: ref navigation; stale banner
 - Deps: T28, T37 · Completeness 8/10
 
@@ -771,7 +778,7 @@ Migrations: **Alembic** (Python stack; `/bstack:migrate` targets Kysely, so it d
 | `kb_chunks` | `id`, `report_id fk CASCADE`, `section_id`, `content`, `embedding vector(384)`, `metadata jsonb` | HNSW `vector_cosine_ops`; index `report_id`. **One-way: dimension** |
 | `chat_sessions` / `chat_messages` | `id`, `report_id`, `user_id`, `thread_id` / `session_id`, `role`, `content`, `citations jsonb` | UI history; memory itself lives in the checkpointer |
 | `run_events` | `id bigserial`, `report_id`, `type`, `payload jsonb`, `created_at` | SSE replay; prune after 30 days |
-| `usage` | pk `(user_id, day)`, `reports`, `chat_msgs`, `feedback`, `llm_calls` | atomic upserts |
+| `usage` | pk `(user_id, day)`, `reports`, `chat_msgs`, `feedback`, `llm_calls`, `analyses` (RP-37) | atomic upserts |
 | `fetch_cache` | pk `url_hash`, `url`, `extracted_text`, `http_status`, `fetched_at` | shared across users (public pages only) |
 | `checkpoint*` | managed by `AsyncPostgresSaver.setup()` | not in Alembic; excluded from autogenerate |
 

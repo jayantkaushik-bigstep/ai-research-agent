@@ -4,6 +4,7 @@ import Typography from "@mui/material/Typography";
 
 import type { ReportSource } from "../api/reports";
 import { labelNumber, safeHttpUrl } from "./markdown";
+import { sourceTargetId } from "./reportRefs";
 
 /**
  * The report's cited sources, ordered by label. Labels are stable and may have gaps after a
@@ -23,7 +24,14 @@ export function ReferenceList({ sources }: { sources: ReportSource[] }) {
           {ordered.map((source) => {
             const href = safeHttpUrl(source.url);
             return (
-              <Box component="li" key={source.id} id={`ref-${source.label}`} sx={{ mb: 1.5 }}>
+              <Box
+                component="li"
+                key={source.id}
+                id={sourceTargetId(source.label)}
+                // Focus target for analysis refs (RP-38), which scroll here.
+                tabIndex={-1}
+                sx={{ mb: 1.5 }}
+              >
                 <Typography component="span" sx={{ fontWeight: 600, mr: 1 }}>
                   [{source.label.replace(/^S/, "")}]
                 </Typography>

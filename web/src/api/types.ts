@@ -137,6 +137,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reports/{report_id}/analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Analysis
+         * @description The report's newest analysis and whether it is stale; null if it was never analysed.
+         */
+        get: operations["get_analysis_api_reports__report_id__analysis_get"];
+        put?: never;
+        /**
+         * Start Analysis
+         * @description Analyse the report (sentiment and recommendations). Counts one of today's analyses.
+         */
+        post: operations["start_analysis_api_reports__report_id__analysis_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reports/{report_id}/chats": {
         parameters: {
             query?: never;
@@ -285,6 +309,37 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * Analysis
+         * @description `GET /api/reports/{id}/analysis` (null when the report was never analysed).
+         */
+        Analysis: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Dropped Items
+             * @default 0
+             */
+            dropped_items: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Missing */
+            missing: components["schemas"]["MissingPart"][];
+            overall: components["schemas"]["OverallSentiment"] | null;
+            recommendations: components["schemas"]["Recommendations"];
+            /** Sections */
+            sections: components["schemas"]["SectionSentiment"][];
+            /** Sources */
+            sources: components["schemas"]["SourceSentiment"][];
+            /** Stale */
+            stale: boolean;
+        };
+        /**
          * AskBody
          * @description `POST /api/chats/{cid}/messages`
          */
@@ -390,6 +445,17 @@ export interface components {
             status: "ok";
         };
         /**
+         * MissingPart
+         * @description A part the analysis couldn't produce: `section:<id>`, `source:<label>`, `overall` or
+         *     `recommendations`. `reason` is the app's own text, never the model's.
+         */
+        MissingPart: {
+            /** Part */
+            part: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
          * NewReport
          * @description `POST /api/reports`
          */
@@ -421,6 +487,16 @@ export interface components {
             subtopics?: string[];
             /** Title */
             title: string;
+        };
+        /** OverallSentiment */
+        OverallSentiment: {
+            /** Justification */
+            justification: string;
+            /**
+             * Sentiment
+             * @enum {string}
+             */
+            sentiment: "positive" | "neutral" | "negative";
         };
         /**
          * Quota
@@ -467,6 +543,26 @@ export interface components {
              * @enum {string}
              */
             status: "ok" | "unavailable";
+        };
+        /** Recommendation */
+        Recommendation: {
+            /** Section Ids */
+            section_ids: string[];
+            /** Source Labels */
+            source_labels: string[];
+            /** Text */
+            text: string;
+        };
+        /** Recommendations */
+        Recommendations: {
+            /** Next Steps */
+            next_steps: components["schemas"]["Recommendation"][];
+            /** Opportunities */
+            opportunities: components["schemas"]["Recommendation"][];
+            /** Risks */
+            risks: components["schemas"]["Recommendation"][];
+            /** Takeaways */
+            takeaways: components["schemas"]["Recommendation"][];
         };
         /** ReportClaim */
         ReportClaim: {
@@ -585,6 +681,21 @@ export interface components {
              */
             updated_at: string;
         };
+        /** SectionSentiment */
+        SectionSentiment: {
+            /** Rationale */
+            rationale: string;
+            /**
+             * Section Id
+             * Format: uuid
+             */
+            section_id: string;
+            /**
+             * Sentiment
+             * @enum {string}
+             */
+            sentiment: "positive" | "neutral" | "negative";
+        };
         /**
          * SectionStatus
          * @enum {string}
@@ -606,6 +717,18 @@ export interface components {
             created_at: string;
             /** Version */
             version: number;
+        };
+        /** SourceSentiment */
+        SourceSentiment: {
+            /** Label */
+            label: string;
+            /** Rationale */
+            rationale: string;
+            /**
+             * Sentiment
+             * @enum {string}
+             */
+            sentiment: "positive" | "neutral" | "negative";
         };
     };
     responses: never;
@@ -1040,6 +1163,120 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuotaErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_analysis_api_reports__report_id__analysis_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Analysis"] | null;
+                };
+            };
+            /** @description Unknown report (or another user's) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description A quota is used up */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaErrorBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    start_analysis_api_reports__report_id__analysis_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown report (or another user's) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The report is in the wrong state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description A quota is used up */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaErrorBody"];
+                };
+            };
+            /** @description The job queue is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             /** @description Error */

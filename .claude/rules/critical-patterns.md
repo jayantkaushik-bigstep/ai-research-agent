@@ -33,6 +33,13 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
   removed → test a duplicate in a state where the guard alone would accept it (a second feedback
   answer while the report is paused at feedback again), and check that the test fails with the
   key check disabled.
+- **Replayed stream event taken as a new job's outcome** (near-miss, RP-38 review) — the report
+  event stream replays its whole history, and the analysis API keeps no "running" state, so an old
+  `analysis` event (a past failure, or the analysis already shown) could end the wait for a run
+  just started → a client waiting on a job records the last event id at the click and accepts
+  only newer events, ignores a `done` for the result already shown, and enables the action only
+  once the stream has replayed; tests replay each kind of old event after the click and fail when
+  a guard is removed.
 
 - **Client-chosen ids reaching row ids** (near-miss, RP-21 review) — the outline approval kept
   any UUID the client sent as a section id, and assemble uses those ids as `sections.id`, so an id
@@ -50,6 +57,14 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
   hadn't, A was rewritten and CI went red while every local run passed → wait for the condition
   itself (e.g. A's result in the checkpoint's `pending_writes`) instead of an unrelated event, and
   prove the fix by slowing the other branch (a short sleep) to reproduce the CI failure.
+
+- **A job with no status of its own, guarded only by the client** (near-miss, RP-37 review) — the
+  analysis job doesn't change `reports.status`, so the first design accepted every `POST` and
+  had the UI lock until the `analysis` SSE event; but the stream replays old events (an old
+  `done` unlocked the button at once) and a reload or second tab knew nothing, so each click
+  cost a quota unit and a full LLM run → enqueue such a job under a fixed per-resource arq job id
+  with `keep_result=0` and turn arq's refusal into a 409 (quota rolled back); a client waiting on
+  a replayed stream only takes events newer than the last id it saw before its request.
 
 ## Watch-list
 

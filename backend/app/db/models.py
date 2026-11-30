@@ -309,6 +309,7 @@ class Usage(Base):
             "reports >= 0 AND chat_msgs >= 0 AND feedback >= 0 AND llm_calls >= 0",
             name="counters_non_negative",
         ),
+        CheckConstraint("analyses >= 0", name="analyses_non_negative"),
         # The global LLM budget sums one day across all users (RP-18).
         Index("ix_usage_day", "day"),
     )
@@ -321,6 +322,7 @@ class Usage(Base):
     chat_msgs: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
     feedback: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
     llm_calls: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
+    analyses: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
 
 
 class FetchCache(Base):

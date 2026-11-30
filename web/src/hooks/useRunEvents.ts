@@ -7,7 +7,7 @@ import type { ReportStatus } from "../api/reports";
  * lands in the OpenAPI schema; keep them in step with `app/events/bus.py`.
  *
  * Wire format, one SSE message per `run_events` row:
- *   id: <run_events.id>   event: status | progress | failure   data: <JSON payload>
+ *   id: <run_events.id>   event: status | progress | failure | analysis   data: <JSON payload>
  *
  * The failure event is not named `error`: a server event of that name would also fire the
  * EventSource's own `onerror` handler, which means "the connection dropped".
@@ -38,9 +38,17 @@ export type RunEvent =
       completed: number;
       total: number;
     }
-  | { id: number; type: "failure"; message: string };
+  | { id: number; type: "failure"; message: string }
+  // The analysis job's outcome (RP-37); it doesn't change the report's status.
+  | { id: number; type: "analysis"; status: "done"; analysisId: string }
+  | { id: number; type: "analysis"; status: "failed"; message: string };
 
-export const RUN_EVENT_TYPES = ["status", "progress", "failure"] as const;
+export const RUN_EVENT_TYPES = ["status", "progress", "failure", "analysis"] as const;
+
+/** The last analysis job's outcome, with the id of the event that reported it. */
+export type AnalysisOutcome =
+  | { eventId: number; status: "done"; analysisId: string }
+  | { eventId: number; status: "failed"; message: string };
 
 /** The step of the timeline the run is on. `failed` keeps the step it failed in. */
 export type Stage = "planning" | "researching" | "verifying" | "ready";
@@ -53,6 +61,8 @@ export interface RunState {
   total: number | null;
   /** The message of the last `failure` event, while the run is `failed`. */
   error: string | null;
+  /** The last `analysis` event. The progress timeline ignores it. */
+  analysis: AnalysisOutcome | null;
   lastEventId: number | null;
 }
 
@@ -65,6 +75,7 @@ export const INITIAL_RUN_STATE: RunState = {
   completed: null,
   total: null,
   error: null,
+  analysis: null,
   lastEventId: null,
 };
 
@@ -102,6 +113,14 @@ export function parseRunEvent(type: string, data: string, lastEventId: string): 
     case "failure": {
       const { message } = payload;
       return typeof message === "string" ? { id, type, message } : null;
+    }
+    case "analysis": {
+      const { status, analysis_id: analysisId, message } = payload;
+      if (status === "done" && typeof analysisId === "string" && analysisId)
+        return { id, type, status, analysisId };
+      if (status === "failed" && typeof message === "string")
+        return { id, type, status, message };
+      return null;
     }
     default:
       return null;
@@ -150,6 +169,14 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
       return { ...next, stage: event.stage, completed: event.completed, total: event.total };
     case "failure":
       return { ...next, error: event.message };
+    case "analysis":
+      return {
+        ...next,
+        analysis:
+          event.status === "done"
+            ? { eventId: event.id, status: "done", analysisId: event.analysisId }
+            : { eventId: event.id, status: "failed", message: event.message },
+      };
   }
 }
 
@@ -185,9 +212,13 @@ function reducer(state: HookState, action: Action): HookState {
  * Follows a report's progress over SSE (`GET /api/reports/{id}/events`). The server replays
  * missed events, so the first connection rebuilds the whole state. If the stream drops and the
  * browser gives up, it reopens with `?last_event_id=` and exponential backoff (1 s → 30 s).
- * The stream is closed on unmount and once the report is `done`.
+ * The stream is closed on unmount and, unless `closeWhenDone` is false, once the report is
+ * `done`. The analysis panel keeps it open: an analysis of a finished report reports there too.
  */
-export function useRunEvents(reportId: string): { run: RunState; connection: Connection } {
+export function useRunEvents(
+  reportId: string,
+  { closeWhenDone = true }: { closeWhenDone?: boolean } = {},
+): { run: RunState; connection: Connection } {
   const [state, dispatch] = useReducer(reducer, reportId, initialState);
 
   useEffect(() => {
@@ -214,7 +245,7 @@ export function useRunEvents(reportId: string): { run: RunState; connection: Con
       if (!event || (lastId !== null && event.id <= lastId)) return;
       lastId = event.id;
       dispatch({ reportId, kind: "event", event });
-      if (event.type === "status" && event.status === "done") {
+      if (closeWhenDone && event.type === "status" && event.status === "done") {
         close();
         setConnection("closed");
       }
@@ -244,7 +275,7 @@ export function useRunEvents(reportId: string): { run: RunState; connection: Con
 
     connect();
     return close;
-  }, [reportId]);
+  }, [reportId, closeWhenDone]);
 
   const current = state.reportId === reportId ? state : initialState(reportId);
   return { run: current.run, connection: current.connection };

@@ -105,10 +105,14 @@ async def test_kinds_and_users_are_counted_separately(
     sessions: async_sessionmaker, users: list[uuid.UUID]
 ) -> None:
     a, b = users
-    s = make(reports_per_day=1, chat_msgs_per_day=1)
+    s = make(reports_per_day=1, chat_msgs_per_day=1, analyses_per_day=1)
     await _consume(sessions, a, "reports", settings=s, now=NOON)
     assert await _consume(sessions, a, "chat_msgs", settings=s, now=NOON) == 1
+    assert await _consume(sessions, a, "analyses", settings=s, now=NOON) == 1
     assert await _consume(sessions, b, "reports", settings=s, now=NOON) == 1
+    with pytest.raises(QuotaExceeded) as exc:
+        await _consume(sessions, a, "analyses", settings=s, now=NOON)
+    assert (exc.value.message, exc.value.reset_at) == ("Daily analysis limit reached", NEXT_DAY)
 
 
 async def test_concurrent_requests_never_exceed_the_cap(

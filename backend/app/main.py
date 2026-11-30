@@ -40,7 +40,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.agents.chat.graph import build_chat_graph, chat_checkpoint_serde
 from app.agents.research.state import checkpoint_serde
-from app.api import routes_chat, routes_events, routes_reports
+from app.api import routes_analysis, routes_chat, routes_events, routes_reports
 from app.config import Settings, get_settings
 from app.db.session import open_checkpointer
 from app.events.bus import EventBus
@@ -207,6 +207,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(ReportNotFound, _not_found)
     app.include_router(routes_events.router)
     app.include_router(routes_reports.router)
+    app.include_router(routes_analysis.router)
     app.include_router(routes_chat.router)
 
     @app.get("/api/health", response_model=Health, tags=["system"])

@@ -92,6 +92,7 @@ class Settings(BaseSettings):
     # Quotas and chat
     reports_per_day: int = Field(default=3, gt=0)
     chat_msgs_per_day: int = Field(default=50, gt=0)
+    analyses_per_day: int = Field(default=10, gt=0)
     feedback_per_report: int = Field(default=10, gt=0)
     # Global daily budget of LLM calls across all users; empty = no limit. New jobs are refused
     # once it's spent, instead of failing halfway (plan: "Abuse and cost").

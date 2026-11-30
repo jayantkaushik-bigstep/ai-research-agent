@@ -2,6 +2,7 @@ import { http, HttpResponse } from "msw";
 
 import type { Schemas } from "../api/baseApi";
 import type { Quota, ReportSummary } from "../api/reports";
+import { analysisHandlers } from "./analysis";
 import { chatHandlers } from "./chat";
 import { reportHandlers } from "./reports";
 
@@ -50,4 +51,5 @@ export const handlers = [
   http.post("/api/reports/:id/retry", () => new HttpResponse(null, { status: 202 })),
   ...reportHandlers,
   ...chatHandlers,
+  ...analysisHandlers,
 ];
