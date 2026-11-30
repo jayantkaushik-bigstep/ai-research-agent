@@ -130,3 +130,23 @@ class ResearchState(TypedDict, total=False):
     feedback: FeedbackAction
     # The router's question when it couldn't tell what a request meant; None otherwise.
     clarification: str | None
+
+
+# Every non-builtin type that can sit in the research graph's state (the parent graph and the
+# section worker), and so in its checkpoints. The checkpointer only loads these back (see
+# `checkpoint_serde` in graph.py): a type missing here would come back from a checkpoint as a
+# plain dict, so a new state model or enum must be added in the same change.
+CHECKPOINT_TYPES: tuple[type, ...] = (
+    OutlineSection,
+    Outline,
+    Evidence,
+    DraftSentence,
+    ClaimVerdict,
+    SectionDraft,
+    Candidate,
+    SourceRecord,
+    FeedbackAction,
+    FeedbackRequest,
+    Verdict,
+    SectionStatus,
+)

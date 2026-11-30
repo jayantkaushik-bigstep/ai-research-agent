@@ -23,7 +23,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from app.agents.research import graph as research_graph
-from app.agents.research.graph import build_graph, gen_queries
+from app.agents.research.graph import build_graph, checkpoint_serde, gen_queries
 from app.agents.research.nodes import feedback, plan, read, search, verify, write
 from app.agents.research.nodes.feedback import FeedbackDecision
 from app.agents.research.state import DraftSentence, Outline, OutlineSection
@@ -147,6 +147,12 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> Fakes:
     return install_fakes(monkeypatch)
 
 
+def saver() -> InMemorySaver:
+    """An in-memory checkpointer with the production serializer, so every test here also
+    proves each state type survives a checkpoint (a missing one would load as a dict)."""
+    return InMemorySaver(serde=checkpoint_serde())
+
+
 def new_run(fakes: Fakes, saver: InMemorySaver):
     app = build_graph(saver, assemble=fakes.assemble)
     config = {"configurable": {"thread_id": uuid.uuid4().hex}}
@@ -171,7 +177,7 @@ async def to_feedback(app, config, start) -> tuple[Outline, dict]:
 
 
 async def test_pauses_at_the_outline(fakes: Fakes) -> None:
-    app, config, start = new_run(fakes, InMemorySaver())
+    app, config, start = new_run(fakes, saver())
     result = await app.ainvoke(start, config)
 
     value = interrupt_value(result)
@@ -182,7 +188,7 @@ async def test_pauses_at_the_outline(fakes: Fakes) -> None:
 
 
 async def test_edited_outline_drives_the_drafted_sections(fakes: Fakes) -> None:
-    app, config, start = new_run(fakes, InMemorySaver())
+    app, config, start = new_run(fakes, saver())
     planned = interrupt_value(await app.ainvoke(start, config))["outline"]["sections"]
 
     edited = [s for s in planned if s["title"] != "Policy"] + [
@@ -206,7 +212,7 @@ async def test_edited_outline_drives_the_drafted_sections(fakes: Fakes) -> None:
 
 
 async def test_pauses_at_feedback_and_done_ends_the_run(fakes: Fakes) -> None:
-    app, config, start = new_run(fakes, InMemorySaver())
+    app, config, start = new_run(fakes, saver())
     _, result = await to_feedback(app, config, start)
 
     assert interrupt_value(result) == {
@@ -223,7 +229,7 @@ async def test_pauses_at_feedback_and_done_ends_the_run(fakes: Fakes) -> None:
 
 
 async def test_explicit_section_edit_reruns_only_that_section(fakes: Fakes) -> None:
-    app, config, start = new_run(fakes, InMemorySaver())
+    app, config, start = new_run(fakes, saver())
     outline, _ = await to_feedback(app, config, start)
     before = (await app.aget_state(config)).values["sections"]
     target = outline.sections[1]
@@ -249,7 +255,7 @@ async def test_explicit_section_edit_reruns_only_that_section(fakes: Fakes) -> N
 
 
 async def test_unclear_request_pauses_again_with_the_question(fakes: Fakes) -> None:
-    app, config, start = new_run(fakes, InMemorySaver())
+    app, config, start = new_run(fakes, saver())
     outline, _ = await to_feedback(app, config, start)
     fakes.writes.clear()
     fakes.decision = FeedbackDecision(
@@ -269,7 +275,7 @@ async def test_unclear_request_pauses_again_with_the_question(fakes: Fakes) -> N
 
 
 async def test_add_section_researches_only_the_new_one_at_its_position(fakes: Fakes) -> None:
-    app, config, start = new_run(fakes, InMemorySaver())
+    app, config, start = new_run(fakes, saver())
     outline, _ = await to_feedback(app, config, start)
     fakes.writes.clear()
     fakes.decision = FeedbackDecision(
@@ -289,7 +295,7 @@ async def test_add_section_researches_only_the_new_one_at_its_position(fakes: Fa
 
 
 async def test_remove_section_researches_nothing_and_reassembles(fakes: Fakes) -> None:
-    app, config, start = new_run(fakes, InMemorySaver())
+    app, config, start = new_run(fakes, saver())
     outline, _ = await to_feedback(app, config, start)
     fakes.writes.clear()
     removed = outline.sections[2]
@@ -306,7 +312,7 @@ async def test_remove_section_researches_nothing_and_reassembles(fakes: Fakes) -
 
 
 async def test_other_sources_research_the_section_without_its_old_sources(fakes: Fakes) -> None:
-    app, config, start = new_run(fakes, InMemorySaver())
+    app, config, start = new_run(fakes, saver())
     outline, _ = await to_feedback(app, config, start)
     target = outline.sections[0]
     state = (await app.aget_state(config)).values
@@ -327,7 +333,7 @@ async def test_other_sources_research_the_section_without_its_old_sources(fakes:
 
 async def test_section_without_usable_sources_skips_the_writer(fakes: Fakes) -> None:
     fakes.empty_sections = {"Policy"}
-    app, config, start = new_run(fakes, InMemorySaver())
+    app, config, start = new_run(fakes, saver())
     await to_feedback(app, config, start)
 
     assert "Policy" not in fakes.writes
@@ -337,11 +343,11 @@ async def test_section_without_usable_sources_skips_the_writer(fakes: Fakes) -> 
 
 
 async def test_a_new_graph_object_on_the_same_saver_resumes(fakes: Fakes) -> None:
-    saver = InMemorySaver()
-    app, config, start = new_run(fakes, saver)
+    shared = saver()
+    app, config, start = new_run(fakes, shared)
     outline = interrupt_value(await app.ainvoke(start, config))["outline"]
 
-    restarted = build_graph(saver, assemble=fakes.assemble)  # e.g. the next worker job
+    restarted = build_graph(shared, assemble=fakes.assemble)  # e.g. the next worker job
     result = await restarted.ainvoke(Command(resume=outline), config)
     assert interrupt_value(result)["type"] == "feedback"
 

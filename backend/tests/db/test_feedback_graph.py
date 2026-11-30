@@ -16,7 +16,7 @@ from langgraph.types import Command
 from sqlalchemy import Engine, delete, insert, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.agents.research.graph import build_graph
+from app.agents.research.graph import build_graph, checkpoint_serde
 from app.agents.research.nodes.feedback import FeedbackDecision
 from app.agents.research.state import Outline
 from app.db.models import PipelineVersion, Report, Section, SectionSource, Source, User
@@ -54,7 +54,7 @@ async def run(sessions: async_sessionmaker, fakes: Fakes):
             )
             .returning(Report.id)
         )
-    app = build_graph(InMemorySaver())  # the real assemble node
+    app = build_graph(InMemorySaver(serde=checkpoint_serde()))  # the real assemble node
     config = {"configurable": {"thread_id": uuid.uuid4().hex, "sessionmaker": sessions}}
     start = {"user_id": str(user_id), "report_id": str(report_id), "topic": "Battery swapping"}
     outline = Outline.model_validate(interrupt_value(await app.ainvoke(start, config))["outline"])
