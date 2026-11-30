@@ -26,7 +26,7 @@ down: ## Stop local Postgres + Redis (data volumes are kept)
 migrate: ## Apply database migrations to the dev database (needs `make up`)
 	cd $(BACKEND) && uv run alembic upgrade head
 
-dev-api: ## Run the API with auto-reload on :8000 (app.main arrives with RP-22)
+dev-api: ## Run the API with auto-reload on :8000 (needs `make up`)
 	cd $(BACKEND) && uv run uvicorn app.main:app --reload --port 8000
 
 dev-worker: ## Run the arq worker (app.worker arrives with RP-20)

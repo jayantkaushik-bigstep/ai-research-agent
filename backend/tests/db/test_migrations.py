@@ -13,7 +13,13 @@ APP_TABLES = set(Base.metadata.tables)
 
 
 def _tables(engine: Engine) -> set[str]:
-    return set(inspect(engine).get_table_names()) - {"alembic_version"}
+    """Tables Alembic owns. LangGraph's checkpoint tables (created by the API's startup) may
+    sit alongside them and are left alone by migrations."""
+    return {
+        name
+        for name in inspect(engine).get_table_names()
+        if name != "alembic_version" and include_object(None, name, "table", True, None)
+    }
 
 
 def _extensions(engine: Engine) -> set[str]:
