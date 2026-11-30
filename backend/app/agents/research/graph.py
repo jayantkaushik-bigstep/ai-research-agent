@@ -244,10 +244,13 @@ def checkpoint_serde() -> JsonPlusSerializer:
 
 
 @asynccontextmanager
-async def postgres_checkpointer(database_url: str) -> AsyncIterator[AsyncPostgresSaver]:
-    """An `AsyncPostgresSaver` on the app database, its tables created if missing."""
+async def postgres_checkpointer(
+    database_url: str, serde: JsonPlusSerializer | None = None
+) -> AsyncIterator[AsyncPostgresSaver]:
+    """An `AsyncPostgresSaver` on the app database, its tables created if missing. `serde`
+    defaults to the research graph's; the chat graph passes `chat_checkpoint_serde()`."""
     async with AsyncPostgresSaver.from_conn_string(
-        checkpointer_conninfo(database_url), serde=checkpoint_serde()
+        checkpointer_conninfo(database_url), serde=serde or checkpoint_serde()
     ) as saver:
         await saver.setup()
         yield saver
