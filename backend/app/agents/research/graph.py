@@ -1,0 +1,205 @@
+"""Research graph wiring and human-in-the-loop pauses (RP-15).
+
+```
+START → plan_outline → human_outline (pause) → dispatch (Send per section) → section_worker × N
+      → assemble → human_feedback (pause)
+      → done: END · edit_section: re-run its sections · anything else: ask again
+section_worker: gen_queries → search → read → write → verify   (read with no usable source → END)
+```
+
+- **Pauses.** `human_outline` and `human_feedback` call `interrupt()`. With a checkpointer the run
+  stops there, its state saved, and the caller's job ends (ADR 0003). The next job resumes it with
+  `Command(resume=...)` on the same `thread_id`: the approved (possibly edited) outline, or a
+  `FeedbackAction`. LangGraph re-runs an interrupted node from its start on resume, so these nodes
+  do nothing before `interrupt()` that must not happen twice.
+- **Section workers** run in parallel, one `Send` per target section. Each writes only its own key
+  of `sections` and `sources` (merge-by-key reducers), so parallel workers never overwrite each
+  other (critical-patterns: parallel `Send` branches).
+- **Edited outline.** Sections removed in the editor leave the state; added ones get an id and,
+  when they have no queries, `gen_queries` derives them from the title and subtopics.
+- **Feedback.** `done` ends the run. `edit_section` with explicit `section_ids` (the UI's path)
+  re-runs only those sections, passing each its previous draft and the instructions; every other
+  section is untouched. Other actions go back to `human_feedback` until the router (RP-16)
+  handles them.
+
+`build_graph(checkpointer)` compiles the graph; `postgres_checkpointer(database_url)` opens the
+`AsyncPostgresSaver` (and creates its tables) for the worker. API names checked against the
+installed langgraph 1.2.24 / langgraph-checkpoint-postgres 3.2.1.
+"""
+
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from typing import Annotated, Any, NotRequired, TypedDict
+
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Checkpointer, Send, interrupt
+from sqlalchemy.engine import make_url
+
+from app.agents.research.nodes.assemble import assemble_report
+from app.agents.research.nodes.plan import plan_outline
+from app.agents.research.nodes.read import read_section
+from app.agents.research.nodes.search import search_section
+from app.agents.research.nodes.verify import verify_section
+from app.agents.research.nodes.write import write_section
+from app.agents.research.state import (
+    Candidate,
+    Evidence,
+    FeedbackAction,
+    Outline,
+    OutlineSection,
+    ResearchState,
+    SectionDraft,
+    SourceRecord,
+    merge_by_key,
+)
+from app.db.models import SectionStatus
+
+MAX_DERIVED_QUERIES = 3
+
+
+# ---------------------------------------------------------------- section worker
+
+
+class SectionState(TypedDict):
+    report_id: NotRequired[str]
+    section: OutlineSection
+    previous: NotRequired[SectionDraft]
+    instructions: NotRequired[str]
+    candidates: NotRequired[list[Candidate]]
+    evidence: NotRequired[list[Evidence]]
+    sections: NotRequired[Annotated[dict[str, SectionDraft], merge_by_key]]
+    sources: NotRequired[Annotated[dict[str, SourceRecord], merge_by_key]]
+
+
+class SectionOutput(TypedDict, total=False):
+    """What a worker hands back to the research graph: its own section and the pages it read."""
+
+    sections: Annotated[dict[str, SectionDraft], merge_by_key]
+    sources: Annotated[dict[str, SourceRecord], merge_by_key]
+
+
+def gen_queries(state: SectionState) -> dict[str, OutlineSection]:
+    """Planned queries are kept. A section added in the outline editor has none: derive them
+    from its title and subtopics (no LLM call)."""
+    section = state["section"]
+    if section.queries:
+        return {}
+    queries = [section.title] + [f"{section.title} {s}" for s in section.subtopics]
+    unique = list(dict.fromkeys(q.strip() for q in queries if q.strip()))
+    return {"section": section.model_copy(update={"queries": unique[:MAX_DERIVED_QUERIES]})}
+
+
+def _has_evidence(state: SectionState) -> str:
+    # read marks a section with no usable source `insufficient_sources`; it is never written.
+    draft = state.get("sections", {}).get(state["section"].id)
+    if draft is not None and draft.status == SectionStatus.insufficient_sources:
+        return END
+    return "write"
+
+
+async def _verify(state: SectionState) -> dict[str, dict[str, SectionDraft]]:
+    draft = state["sections"][state["section"].id]
+    return await verify_section({"report_id": state.get("report_id", ""), "section": draft})
+
+
+def build_section_graph() -> CompiledStateGraph:
+    graph = StateGraph(SectionState, output_schema=SectionOutput)
+    graph.add_node("gen_queries", gen_queries)
+    graph.add_node("search", search_section)
+    graph.add_node("read", read_section)
+    graph.add_node("write", write_section)
+    graph.add_node("verify", _verify)
+    graph.add_edge(START, "gen_queries")
+    graph.add_edge("gen_queries", "search")
+    graph.add_edge("search", "read")
+    graph.add_conditional_edges("read", _has_evidence, ["write", END])
+    graph.add_edge("write", "verify")
+    graph.add_edge("verify", END)
+    return graph.compile()
+
+
+# ---------------------------------------------------------------- research graph
+
+
+def human_outline(state: ResearchState) -> dict[str, Any]:
+    """Pause until the user approves the outline, possibly edited. Resume value: an `Outline`."""
+    answer = interrupt({"type": "outline", "outline": state["outline"].model_dump()})
+    outline = Outline.model_validate(answer)
+    if not outline.sections:
+        raise ValueError("The approved outline has no sections")
+    kept = {s.id for s in outline.sections}
+    stale = {key: None for key in state.get("sections", {}) if key not in kept}
+    return {"outline": outline, "sections": stale}
+
+
+def human_feedback(state: ResearchState) -> dict[str, FeedbackAction]:
+    """Pause until the user acts on the report. Resume value: a `FeedbackAction`."""
+    answer = interrupt({"type": "feedback", "report_id": state.get("report_id")})
+    return {"feedback": FeedbackAction.model_validate(answer)}
+
+
+def _worker_input(state: ResearchState, section: OutlineSection, **extra: Any) -> Send:
+    return Send(
+        "section_worker", {"report_id": state.get("report_id", ""), "section": section, **extra}
+    )
+
+
+def dispatch_all(state: ResearchState) -> list[Send]:
+    return [_worker_input(state, s) for s in state["outline"].sections]
+
+
+def after_feedback(state: ResearchState) -> str | list[Send]:
+    feedback = state["feedback"]
+    if feedback.action == "done":
+        return END
+    if feedback.action == "edit_section" and feedback.section_ids:
+        drafts = state.get("sections", {})
+        targets = [s for s in state["outline"].sections if s.id in set(feedback.section_ids)]
+        sends = []
+        for section in targets:
+            extra: dict[str, Any] = {"instructions": feedback.instructions}
+            if section.id in drafts:
+                extra["previous"] = drafts[section.id]
+            sends.append(_worker_input(state, section, **extra))
+        if sends:
+            return sends
+    # Other actions (add, remove, replace sources, clarification) arrive with the router, RP-16.
+    return "human_feedback"
+
+
+def build_graph(
+    checkpointer: Checkpointer = None,
+    *,
+    assemble: Callable[..., Any] = assemble_report,
+) -> CompiledStateGraph:
+    """The research graph. Pauses need a checkpointer; `assemble` is replaceable for tests."""
+    graph = StateGraph(ResearchState)
+    graph.add_node("plan_outline", plan_outline)
+    graph.add_node("human_outline", human_outline)
+    graph.add_node("section_worker", build_section_graph())
+    graph.add_node("assemble", assemble)
+    graph.add_node("human_feedback", human_feedback)
+    graph.add_edge(START, "plan_outline")
+    graph.add_edge("plan_outline", "human_outline")
+    graph.add_conditional_edges("human_outline", dispatch_all, ["section_worker"])
+    graph.add_edge("section_worker", "assemble")
+    graph.add_edge("assemble", "human_feedback")
+    graph.add_conditional_edges(
+        "human_feedback", after_feedback, ["section_worker", "human_feedback", END]
+    )
+    return graph.compile(checkpointer=checkpointer)
+
+
+def checkpointer_conninfo(database_url: str) -> str:
+    """The app's SQLAlchemy URL (`postgresql+psycopg://…`) as a plain libpq connection string."""
+    return make_url(database_url).set(drivername="postgresql").render_as_string(hide_password=False)
+
+
+@asynccontextmanager
+async def postgres_checkpointer(database_url: str) -> AsyncIterator[AsyncPostgresSaver]:
+    """An `AsyncPostgresSaver` on the app database, its tables created if missing."""
+    async with AsyncPostgresSaver.from_conn_string(checkpointer_conninfo(database_url)) as saver:
+        await saver.setup()
+        yield saver
