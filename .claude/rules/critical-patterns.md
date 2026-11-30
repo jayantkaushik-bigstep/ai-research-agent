@@ -20,6 +20,12 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
   quietly drop older runs or mix in chat turns → always pass an explicit start time, state
   which root graphs are measured in the output, and report failed or usage-less LLM calls as
   their own counts instead of folding them into totals.
+- **UI unlocked between "accepted" and "picked up"** (near-miss, RP-29 review) — a HITL endpoint
+  only enqueues a resume and the worker changes the report status later, so the refetch after a
+  2xx still showed `awaiting_feedback`: the page didn't lock or poll, and a user could send a
+  second request, answer a clarification twice, or finalize mid-revision → after an accepted
+  request the client locks and polls until `updated_at` or the status moves; preferably the API
+  sets the busy status in the same transaction as its state guard, before enqueueing.
 
 ## Watch-list
 

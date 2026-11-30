@@ -1,12 +1,14 @@
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import CircularProgress from "@mui/material/CircularProgress";
 import Typography from "@mui/material/Typography";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 
 import type { ReportSection, ReportSource } from "../api/reports";
 import { CitationPopover } from "./CitationPopover";
+import { FeedbackBox } from "./FeedbackBox";
 import {
   ALLOWED_ELEMENTS,
   CITATION_PROP,
@@ -22,17 +24,32 @@ const STATUS_NOTES: Partial<Record<ReportSection["status"], string>> = {
   weak: "Few sentences in this section survived citation checks.",
 };
 
-/** One report section: safe markdown with citation popovers, unverified claims marked. */
+/**
+ * One report section: safe markdown with citation popovers, unverified claims marked, and a
+ * "Request change" box that sends feedback for this section only.
+ */
 export function SectionView({
   reportId,
   section,
   sourcesByLabel,
+  requestChange = "hidden",
+  revising = false,
+  onFeedbackSent,
 }: {
   reportId: string;
   section: ReportSection;
   sourcesByLabel: Map<string, ReportSource>;
+  /** "disabled" while the report can't take feedback right now (another change is running). */
+  requestChange?: "enabled" | "disabled" | "hidden";
+  /** This section is one the current revision is rewriting. */
+  revising?: boolean;
+  /** Called once the server accepted this section's change request. */
+  onFeedbackSent?: () => void;
 }) {
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [requestOpen, setRequestOpen] = useState(false);
+  const requestButton = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const titleId = `section-${section.id}-title`;
   // One row per (sentence, source), so a sentence citing two sources can appear twice.
   const unverified = [
@@ -79,9 +96,14 @@ export function SectionView({
 
   const statusNote = STATUS_NOTES[section.status];
   return (
-    <Box component="section" aria-labelledby={titleId} sx={{ mb: 4 }}>
+    <Box
+      component="section"
+      aria-labelledby={titleId}
+      aria-busy={revising || undefined}
+      sx={{ mb: 4 }}
+    >
       <Box sx={{ display: "flex", alignItems: "baseline", gap: 2, flexWrap: "wrap" }}>
-        <Typography id={titleId} variant="h5" component="h2">
+        <Typography id={titleId} ref={heading} tabIndex={-1} variant="h5" component="h2">
           {section.title}
         </Typography>
         <Typography variant="body2" color="text.secondary">
@@ -94,7 +116,47 @@ export function SectionView({
         >
           History
         </Button>
+        {requestChange !== "hidden" && (
+          <Button
+            ref={requestButton}
+            size="small"
+            onClick={() => setRequestOpen((open) => !open)}
+            disabled={requestChange === "disabled" && !requestOpen}
+            aria-label={`Request change to ${section.title}`}
+            aria-expanded={requestOpen}
+          >
+            Request change
+          </Button>
+        )}
+        {revising && (
+          <Box role="status" sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+            <CircularProgress size={16} aria-hidden="true" />
+            <Typography variant="body2" color="text.secondary">
+              Revising…
+            </Typography>
+          </Box>
+        )}
       </Box>
+
+      {requestOpen && requestChange !== "hidden" && (
+        <Box sx={{ my: 2 }}>
+          <FeedbackBox
+            reportId={reportId}
+            section={section}
+            disabled={requestChange === "disabled"}
+            onSent={() => {
+              setRequestOpen(false);
+              onFeedbackSent?.();
+              // The page now locks "Request change", so focus goes back to the section itself.
+              heading.current?.focus();
+            }}
+            onCancel={() => {
+              setRequestOpen(false);
+              requestButton.current?.focus();
+            }}
+          />
+        </Box>
+      )}
 
       {statusNote && (
         <Alert severity="info" role="note" sx={{ my: 1 }}>
