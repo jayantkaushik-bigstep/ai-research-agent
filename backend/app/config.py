@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     # email (Contract 6: no personal data to outside services).
     wikipedia_user_agent: str = "research-agent/0.1 (python-httpx)"
 
+    # Embeddings: bge-small via fastembed, or deterministic fakes. The model itself is fixed in
+    # code (it sets the vector(384) column); only where it is cached is configurable.
+    embedding_provider: Literal["fastembed", "fake"] = "fastembed"
+    embedding_cache_dir: str | None = None
+
     # LangSmith (tracing is off when the key is missing)
     langsmith_api_key: SecretStr | None = None
     langsmith_project: str = "researchpilot-dev"
@@ -135,8 +140,13 @@ class Settings(BaseSettings):
             errors.append(
                 f"JWT_SECRET must be a random value of at least {_MIN_JWT_SECRET_LENGTH} characters"
             )
-        if "fake" in (self.llm_provider, self.llm_fallback_provider, self.search_provider):
-            errors.append("fake LLM/search providers are not allowed when ENV=prod")
+        if "fake" in (
+            self.llm_provider,
+            self.llm_fallback_provider,
+            self.search_provider,
+            self.embedding_provider,
+        ):
+            errors.append("fake LLM/search/embedding providers are not allowed when ENV=prod")
         return errors
 
     def rate_limits(self, provider: str) -> tuple[int | None, int | None]:

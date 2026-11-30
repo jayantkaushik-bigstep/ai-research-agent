@@ -10,6 +10,8 @@ import pytest
     [
         "app",
         "app.config",
+        "app.observability",
+        "app.providers.embeddings",
         "app.db.base",
         "app.db.models",
         "app.db.session",
