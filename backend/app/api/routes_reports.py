@@ -32,14 +32,15 @@ user's report, or a section of neither, is a 404.
 
 **Deletes are real.** `DELETE` removes the report's rows (sections, sources, claims, analyses,
 `kb_chunks`, chats and run events cascade) and the LangGraph checkpoint threads of the report and
-its chats. A report whose job is running right now (the worker holds its run lock) is a 409:
-deleting under a running graph would leave it writing checkpoints for a report that is gone.
+its chats. A report whose job is running right now (the worker holds its run lock), or one of
+whose chats is answering a question (RP-42), is a 409: deleting under a running graph would leave
+it writing checkpoints for a report that is gone.
 """
 
 import logging
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -48,9 +49,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import quota
 from app.agents.research import state as research
+from app.api.routes_chat import answering
 from app.config import Settings
 from app.db.models import PipelineVersion, Report, ReportStatus, SectionStatus
-from app.db.repositories import reports, users
+from app.db.repositories import chats, reports, users
 from app.deps import LOCAL_USER_EMAIL, LOCAL_USER_ID, LOCAL_USER_PASSWORD_HASH, current_user_id
 from app.quota import ReportNotFound
 from app.schemas.reports import (
@@ -274,12 +276,17 @@ async def get_report(report_id: uuid.UUID, request: Request, user_id: UserId) ->
 )
 async def delete_report(report_id: uuid.UUID, request: Request, user_id: UserId) -> Response:
     """Delete the report, everything stored under it and its checkpoint threads."""
-    async with _transaction(request) as session:
+    # The chats' answering locks are held until after the commit, like the run lock: no answer
+    # still running writes a checkpoint after its thread is deleted, and none starts meanwhile.
+    async with AsyncExitStack() as chat_locks, _transaction(request) as session:
         report = await _locked(session, user_id, report_id)
         # Held until commit, so no job starts driving the graph while it's being deleted.
         if not await reports.try_lock_run(session, report.id):
             raise HTTPException(409, BUSY)
-        threads = [report.thread_id, *await reports.chat_thread_ids(session, user_id, report.id)]
+        threads = [report.thread_id]
+        for chat in await chats.report_chats(session, user_id, report.id):
+            await chat_locks.enter_async_context(answering(request, chat.id))
+            threads.append(chat.thread_id)
         await reports.delete_report(session, user_id, report.id)
         # Before the commit: if this fails, the rows are kept and the delete can be retried.
         for thread_id in threads:

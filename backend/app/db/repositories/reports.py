@@ -25,7 +25,6 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
-    ChatSession,
     Claim,
     ClaimVerdict,
     PipelineVersion,
@@ -126,22 +125,12 @@ async def list_reports(session: AsyncSession, user_id: uuid.UUID) -> list[Report
 async def delete_report(session: AsyncSession, user_id: uuid.UUID, report_id: uuid.UUID) -> bool:
     """Delete the user's report; its sections, versions, sources, claims, analyses, `kb_chunks`,
     chats and run events go with it (ON DELETE CASCADE). LangGraph checkpoint threads are not
-    rows of these tables: the caller deletes them (`chat_thread_ids` lists the chats' threads).
+    rows of these tables: the caller deletes them (`chats.report_chats` lists the chats).
     Returns False if the report isn't theirs. The caller commits."""
     stmt = (
         delete(Report).where(Report.id == report_id, Report.user_id == user_id).returning(Report.id)
     )
     return (await session.execute(stmt)).scalar_one_or_none() is not None
-
-
-async def chat_thread_ids(
-    session: AsyncSession, user_id: uuid.UUID, report_id: uuid.UUID
-) -> list[str]:
-    """Checkpoint threads of the user's chat sessions about the report."""
-    stmt = select(ChatSession.thread_id).where(
-        ChatSession.report_id == report_id, ChatSession.user_id == user_id
-    )
-    return list((await session.scalars(stmt)).all())
 
 
 async def report_sections(

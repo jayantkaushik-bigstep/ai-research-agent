@@ -11,7 +11,7 @@ Covered:
 - list and detail: own reports only, newest first; sections in order with cited labels, claims of
   the current version and labelled sources only; outline / clarification from the checkpoint
 - delete: rows, `kb_chunks`, run events and the report's and its chats' checkpoint threads go;
-  others stay; a running job → 409
+  others stay; a running job or a chat answering a question → 409
 - outline / feedback / finalize / retry: accepted (202) with the busy status set in the same
   transaction and a fresh resume key; wrong state → 409 with nothing enqueued; a repeated
   approval (also concurrent) → one job only; feedback quota per report → 429 (`reset_at` null)
@@ -615,11 +615,11 @@ async def test_delete_removes_rows_chunks_and_checkpoint_threads(
                 )
             )
             conn.execute(insert(RunEvent).values(report_id=r["id"], type="status", payload={}))
-        conn.execute(
-            insert(ChatSession).values(
-                report_id=report["id"], user_id=local_user, thread_id=chat_thread
-            )
-        )
+        chat_id = conn.execute(
+            insert(ChatSession)
+            .values(report_id=report["id"], user_id=local_user, thread_id=chat_thread)
+            .returning(ChatSession.id)
+        ).scalar_one()
     threads = [_thread(engine, report["id"]), chat_thread, _thread(engine, kept["id"])]
     for thread in threads:
         await _save_checkpoint(api, thread, {"clarification": None})
@@ -638,18 +638,40 @@ async def test_delete_removes_rows_chunks_and_checkpoint_threads(
     assert await _checkpoint_rows(engine, threads[1]) == 0
     assert await _checkpoint_rows(engine, threads[2]) > 0  # another report's thread is kept
     await api.app.state.checkpointer.adelete_thread(threads[2])
+    # The chat's answering lock, held until the commit, was released.
+    assert await api.app.state.redis.exists(f"chat:{chat_id}:answering") == 0
 
 
-async def test_delete_while_a_job_runs_the_report_is_409(
-    api: Api, engine: Engine, local_user: uuid.UUID
+@pytest.mark.parametrize("busy", ["run", "chat"])
+async def test_delete_while_a_job_runs_or_a_chat_answers_is_409(
+    api: Api, engine: Engine, local_user: uuid.UUID, busy: str
 ) -> None:
-    report_id = _report(engine, local_user, ReportStatus.researching)
+    report_id = _report(engine, local_user, ReportStatus.done)
+    with engine.begin() as conn:
+        chat_id = conn.execute(
+            insert(ChatSession)
+            .values(report_id=report_id, user_id=local_user, thread_id=uuid.uuid4().hex)
+            .returning(ChatSession.id)
+        ).scalar_one()
+    lock = f"chat:{chat_id}:answering"
+    redis = api.app.state.redis
     async with api.app.state.sessionmaker() as worker, worker.begin():
-        assert await reports_repo.try_lock_run(worker, report_id)  # the worker's run lock
+        if busy == "run":
+            assert await reports_repo.try_lock_run(worker, report_id)  # the worker's run lock
+        else:
+            await redis.set(lock, "a-question-being-answered", ex=60)  # the chat API's lock
         response = await api.client.delete(f"/api/reports/{report_id}")
+    if busy == "chat":
+        assert await redis.get(lock) == b"a-question-being-answered"  # not released by delete
+        await redis.delete(lock)
     assert response.status_code == 409
-    assert response.json()["error"] == "The report is busy with another change."
+    assert response.json()["error"] == (
+        "The report is busy with another change."
+        if busy == "run"
+        else "This chat is still answering the previous question."
+    )
     assert _row(engine, Report, Report.id == report_id) is not None
+    assert _row(engine, ChatSession, ChatSession.id == chat_id) is not None
 
 
 # --------------------------------------------------------------------------------- outline

@@ -6,9 +6,11 @@ START → condense → retrieve → no passages: not_found ───────
 ```
 
 One run answers one question. The chat API (RP-42) runs it inline on the chat session's
-`thread_id` with input `{"user_id", "report_id", "question"}` and streams the answer node's
-tokens; the result is `state["answer"]`, a `ChatAnswer` (`content`, `citations`, `not_found`)
-matching the web contract (web/src/api/chat.ts).
+`thread_id` with input `{"user_id", "report_id", "question"}`; the result is `state["answer"]`,
+a `ChatAnswer` (`content`, `citations`, `not_found`) matching the web contract
+(web/src/api/chat.ts). The API streams that checked answer once the run ends, never the answer
+model's raw tokens: those carry `[C#]` markers, may be `NOT_IN_REPORT`, or may form an answer
+`map_citations` refuses (Contract 1).
 
 - **condense:** with earlier turns, the fast LLM rewrites the question into a standalone one
   using the last `HISTORY_MESSAGES` messages ("what about its cost?" → "... cost of electric
@@ -201,6 +203,7 @@ async def retrieve(state: ChatState, config: RunnableConfig) -> dict[str, list[P
             uuid.UUID(state["report_id"]),
             state["standalone"],
             embedder=configurable.get("embedder"),
+            settings=configurable.get("settings"),  # the caller's CHAT_MIN_SCORE (the API's)
         )
     passages = [
         Passage(
@@ -232,7 +235,7 @@ async def answer(state: ChatState, config: RunnableConfig) -> dict[str, str]:
             "passages": passages_block(state["passages"]),
             "question": _escape(state["standalone"]),
         },
-        config,  # passes the caller's callbacks on, so the API can stream these tokens
+        config,  # passes the caller's callbacks on (tracing, LLM-call counting)
     )
     return {"draft": draft}
 
