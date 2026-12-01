@@ -110,3 +110,13 @@ test("an added section gets a fresh id and no queries, and adding stops at eight
   });
   vi.restoreAllMocks();
 });
+
+test("Approve is locked while disabled, even for a valid outline", () => {
+  const onApprove = vi.fn();
+  render(<OutlineEditor outline={makeOutline(2)} onApprove={onApprove} disabled />);
+
+  const approve = screen.getByRole("button", { name: "Approve outline" });
+  expect(approve).toBeDisabled();
+  fireEvent.click(approve);
+  expect(onApprove).not.toHaveBeenCalled();
+});
