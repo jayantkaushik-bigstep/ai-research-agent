@@ -40,7 +40,8 @@ FUNCTIONS = [
     # No result kept: the API enqueues it under a fixed id per report (`analysis_job_id`), which
     # must be free again once the job ends, so a re-run can be queued (RP-37).
     func(jobs.run_analysis, keep_result=0),
-    jobs.ingest_report,
+    # Same reasoning, under `ingest_job_id` (RP-56).
+    func(jobs.ingest_report, keep_result=0),
 ]
 _REDIS_TIMEOUT_S = 1.0
 # arq's "job started" line: `<elapsed>s → <job_id>:<function>(<args>)<extra>`.
