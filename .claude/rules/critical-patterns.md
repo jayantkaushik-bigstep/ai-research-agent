@@ -38,6 +38,9 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
   in RP-62: Retry leaves the report `failed` until the worker resumes, so the report page cached
   `failed`, stopped refreshing, and only the live progress showed "Report ready" → while the
   event stream reports a status the page's copy doesn't have, the page keeps refreshing.
+  And when the API sets the busy status itself, the worker must still publish it (RP-63): it
+  skipped the event because the status already matched, so progress kept saying "Outline
+  ready" through the whole research run.
 
 - **Idempotency test that a state guard already passes** (near-miss, RP-20) — the "duplicate
   resume is ignored" test repeated an outline answer after the run had moved on to feedback, so

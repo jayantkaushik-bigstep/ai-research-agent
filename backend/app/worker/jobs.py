@@ -283,8 +283,13 @@ async def _drive(ctx: dict[str, Any], report: Report, snapshot: StateSnapshot, r
             "report_id": str(report.id),
             "topic": report.topic,
         }
-    if run.running is not None and run.running != report.status:
-        await _set_status(ctx, report, run.running)
+    if run.running is not None:
+        if run.running != report.status:
+            await _set_status(ctx, report, run.running)
+        else:
+            # The API already set it, in the transaction that accepted the request (RP-21);
+            # the event stream still needs to hear it, or progress shows the pause (RP-63).
+            await ctx["events"].publish(report.id, "status", {"status": run.running.value})
 
     # Section workers that finished before a failure or a cut are not run again (their writes
     # are kept), so they count as done from the start.

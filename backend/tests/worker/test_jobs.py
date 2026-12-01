@@ -399,8 +399,12 @@ async def test_a_resume_runs_when_the_api_already_set_the_busy_status(
 
     assert await jobs.resume_report(ctx, *ids(report), "k", pause, value) == "awaiting_feedback"
 
+    # The busy status is still sent: the stream would otherwise jump from the pause to progress.
     run = (await events(sessions, report.id))[seen:]
-    assert [e for e in run if e[0] == "status"] == [status(ReportStatus.awaiting_feedback)]
+    assert [e for e in run if e[0] == "status"] == [
+        status(busy),
+        status(ReportStatus.awaiting_feedback),
+    ]
 
 
 @pytest.mark.parametrize(
