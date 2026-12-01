@@ -9,8 +9,8 @@ import { renderWithStore } from "../test/render";
 import { NewReportForm } from "./NewReportForm";
 
 // Behaviours: remaining quota shown; topic 5-200 chars validated before any request; a valid
-// topic is trimmed, sent and the field cleared; a 429 shows the reset time; an exhausted quota
-// disables the button; any other server error shows its message.
+// topic is trimmed and sent, then the new report's page opens; a 429 shows the reset time; an
+// exhausted quota disables the button; any other server error shows its message.
 
 const RESET_AT = "2026-12-01T00:00:00Z";
 
@@ -31,7 +31,7 @@ function recordPosts() {
 }
 
 test("shows how many reports are left today", async () => {
-  renderWithStore(<NewReportForm />);
+  renderWithStore(<NewReportForm />, { router: true });
   expect(await screen.findByText("2 of 3 reports left today")).toBeInTheDocument();
 });
 
@@ -41,7 +41,7 @@ test.each([
   ["x".repeat(201), "Use at most 200 characters."],
 ])("rejects topic %j without calling the server", async (topic, message) => {
   const posts = recordPosts();
-  renderWithStore(<NewReportForm />);
+  renderWithStore(<NewReportForm />, { router: true });
 
   fireEvent.change(topicField(), { target: { value: topic } });
   submit();
@@ -50,14 +50,14 @@ test.each([
   expect(posts).toEqual([]);
 });
 
-test("sends a valid topic trimmed, then clears the field", async () => {
+test("sends a valid topic trimmed, then opens the new report", async () => {
   const posts = recordPosts();
-  renderWithStore(<NewReportForm />);
+  const { router } = renderWithStore(<NewReportForm />, { router: true });
 
   fireEvent.change(topicField(), { target: { value: "  Heat pumps in cold climates  " } });
   submit();
 
-  await waitFor(() => expect(topicField()).toHaveValue(""));
+  await waitFor(() => expect(router!.state.location.pathname).toBe("/reports/r-new"));
   expect(posts).toEqual([{ topic: "Heat pumps in cold climates" }]);
 });
 
@@ -70,7 +70,7 @@ test("a 429 shows when the quota resets", async () => {
       ),
     ),
   );
-  renderWithStore(<NewReportForm />);
+  renderWithStore(<NewReportForm />, { router: true });
 
   fireEvent.change(topicField(), { target: { value: "Heat pumps in cold climates" } });
   submit();
@@ -87,7 +87,7 @@ test("an exhausted quota disables the button and shows the reset time", async ()
       HttpResponse.json({ ...sampleQuota, reports_used: 3, reset_at: RESET_AT }),
     ),
   );
-  renderWithStore(<NewReportForm />);
+  renderWithStore(<NewReportForm />, { router: true });
 
   expect(await screen.findByText("0 of 3 reports left today")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Start research" })).toBeDisabled();
@@ -103,7 +103,7 @@ test("a 429 without a reset time shows the server's message instead", async () =
       ),
     ),
   );
-  renderWithStore(<NewReportForm />);
+  renderWithStore(<NewReportForm />, { router: true });
 
   fireEvent.change(topicField(), { target: { value: "Heat pumps in cold climates" } });
   submit();
@@ -119,7 +119,7 @@ test("shows the server's error message", async () => {
       HttpResponse.json({ error: "The research service is busy", request_id: "r" }, { status: 503 }),
     ),
   );
-  renderWithStore(<NewReportForm />);
+  renderWithStore(<NewReportForm />, { router: true });
 
   fireEvent.change(topicField(), { target: { value: "Heat pumps in cold climates" } });
   submit();

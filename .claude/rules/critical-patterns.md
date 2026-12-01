@@ -84,9 +84,11 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
 - **Components built but never mounted** (near-miss, RP-59) — the outline editor (T27) and
   progress timeline (T26) were built and unit-tested on their own, but no task wired them into
   the report page and the client had no approve-outline call, so every report stopped at
-  "Outline ready" with no way forward and no visible progress, while all tests passed → a
-  component task names the page that renders it (or the task that will), and a page test
-  drives the user flow through each status the page can be in.
+  "Outline ready" with no way forward and no visible progress, while all tests passed. Then
+  the report page itself turned out unreachable (RP-61): the route existed, but nothing linked
+  to it → a component task names the page that renders it (or the task that will), every
+  route has a way in from the UI, and a page test drives the user flow through each status the
+  page can be in.
 
 ## Watch-list
 

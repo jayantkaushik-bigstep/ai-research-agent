@@ -7,9 +7,9 @@ import { server } from "../mocks/server";
 import { renderWithStore } from "../test/render";
 import { Dashboard } from "./Dashboard";
 
-// Behaviours: every status renders its chip; delete needs confirmation (cancel sends nothing,
-// confirm deletes that report); a failed delete keeps the dialog open with the error; the empty
-// list and a load error each get their own message.
+// Behaviours: every status renders its chip, and each topic links to its report; delete needs
+// confirmation (cancel sends nothing, confirm deletes that report); a failed delete keeps the
+// dialog open with the error; the empty list and a load error each get their own message.
 
 const STATUS_LABELS: [ReportStatus, string][] = [
   ["queued", "Queued"],
@@ -38,21 +38,26 @@ function recordDeletes() {
   return paths;
 }
 
-test("every report status renders its chip", async () => {
+test("every report status renders its chip, and each topic opens its report", async () => {
   serveReports(STATUS_LABELS.map(([status], i) => report(`r${i}`, `Topic ${i}`, status)));
-  renderWithStore(<Dashboard />);
+  const { router } = renderWithStore(<Dashboard />, { router: true });
 
   const table = await screen.findByRole("table", { name: "Reports" });
   STATUS_LABELS.forEach(([, label], i) => {
-    const row = within(table).getByText(`Topic ${i}`).closest("tr")!;
+    const link = within(table).getByRole("link", { name: `Topic ${i}` });
+    expect(link).toHaveAttribute("href", `/reports/r${i}`);
+    const row = link.closest("tr")!;
     expect(within(row as HTMLElement).getByText(label)).toBeInTheDocument();
   });
+
+  fireEvent.click(within(table).getByRole("link", { name: "Topic 2" }));
+  await waitFor(() => expect(router!.state.location.pathname).toBe("/reports/r2"));
 });
 
 test("delete asks for confirmation first", async () => {
   const deletes = recordDeletes();
   serveReports([report("r-1", "Heat pumps", "done"), report("r-2", "Solar tariffs", "done")]);
-  renderWithStore(<Dashboard />);
+  renderWithStore(<Dashboard />, { router: true });
 
   fireEvent.click(await screen.findByRole("button", { name: "Delete report: Heat pumps" }));
   const dialog = screen.getByRole("dialog");
@@ -77,7 +82,7 @@ test("a failed delete keeps the dialog open and shows the error", async () => {
       HttpResponse.json({ error: "Report is busy, try again", request_id: "r" }, { status: 409 }),
     ),
   );
-  renderWithStore(<Dashboard />);
+  renderWithStore(<Dashboard />, { router: true });
 
   fireEvent.click(await screen.findByRole("button", { name: "Delete report: Heat pumps" }));
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
@@ -88,13 +93,13 @@ test("a failed delete keeps the dialog open and shows the error", async () => {
 
 test("an empty list invites the first report", async () => {
   serveReports([]);
-  renderWithStore(<Dashboard />);
+  renderWithStore(<Dashboard />, { router: true });
   expect(await screen.findByText(/No reports yet/)).toBeInTheDocument();
 });
 
 test("a load error offers a retry", async () => {
   server.use(http.get("/api/reports", () => HttpResponse.json({ error: "Database unavailable", request_id: "r" }, { status: 503 })));
-  renderWithStore(<Dashboard />);
+  renderWithStore(<Dashboard />, { router: true });
 
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("Database unavailable");

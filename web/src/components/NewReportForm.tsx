@@ -5,6 +5,7 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { useState, type FormEvent } from "react";
+import { useNavigate } from "react-router";
 
 import { errorMessage, formatResetTime, quotaResetAt } from "../api/errors";
 import {
@@ -21,12 +22,16 @@ function topicError(topic: string): string | null {
   return null;
 }
 
-/** Topic field, today's remaining quota, and the button that starts a report. */
+/**
+ * Topic field, today's remaining quota, and the button that starts a report. Once the report is
+ * created, its page opens: that's where its progress and outline are.
+ */
 export function NewReportForm() {
   const [topic, setTopic] = useState("");
   const [touched, setTouched] = useState(false);
   const { data: quota } = useGetQuotaQuery();
   const [createReport, { isLoading, error, reset }] = useCreateReportMutation();
+  const navigate = useNavigate();
 
   const validation = topicError(topic);
   const showValidation = touched && validation !== null;
@@ -39,9 +44,8 @@ export function NewReportForm() {
     setTouched(true);
     if (validation) return;
     try {
-      await createReport({ topic: topic.trim() }).unwrap();
-      setTopic("");
-      setTouched(false);
+      const report = await createReport({ topic: topic.trim() }).unwrap();
+      void navigate(`/reports/${encodeURIComponent(report.id)}`);
     } catch {
       // Shown from the mutation's `error` below.
     }
