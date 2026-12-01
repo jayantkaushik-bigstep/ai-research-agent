@@ -71,6 +71,16 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
   once the base PR merges, retarget the stacked PR to `main` before merging it (or base it on
   `main` from the start), and after any merge check `git merge-base --is-ancestor <head> origin/main`.
 
+- **Frontend claims a backend check that was never built** (near-miss, RP-49 review) —
+  `web/src/api/baseApi.ts` sends `X-CSRF: 1` with a comment that "the backend refuses mutations
+  without it (CSRF defence alongside the origin check)", and `web/vite.config.ts` claims "the
+  Origin header is passed through unchanged for the backend's origin check"; the backend has no
+  CSRF or Origin check anywhere, and `config.py`'s `allowed_origin` field is declared but never
+  read → a comment describing a security control is not evidence the control exists; grep the
+  backend for the claimed check before trusting a frontend comment about it. Tracked as a new
+  ticket to either implement the check or remove the stale code and comments; not fixed here
+  (CSRF/Origin implementation was out of RP-49's scope).
+
 ## Watch-list
 
 Risks for this project that haven't bitten yet:

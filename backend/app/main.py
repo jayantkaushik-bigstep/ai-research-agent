@@ -13,6 +13,9 @@
   `X-Request-ID` response header, attached to every log line, and returned in error bodies.
 - Every error body is `{error, request_id}`. Unhandled exceptions are logged server-side with
   their traceback; the client only sees a generic message.
+- Every response carries a strict CSP, X-Frame-Options and X-Content-Type-Options (RP-49).
+  `/docs` and `/redoc` are disabled: nothing in the app uses them, and leaving them out lets the
+  CSP be `default-src 'none'` with nothing left for it to break.
 """
 
 import asyncio
@@ -115,6 +118,36 @@ class RequestContextMiddleware:
             request_id_var.reset(token)
 
 
+_SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'",
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+}
+
+
+class SecurityHeadersMiddleware:
+    """Adds static security headers to every HTTP response (RP-49). Pure ASGI (not
+    BaseHTTPMiddleware), so streamed responses (SSE) pass through untouched. Headers only; no
+    CORS, no HSTS (no TLS locally)."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in _SECURITY_HEADERS.items():
+                    headers[name] = value
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
 async def _http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
     message = exc.detail if isinstance(exc.detail, str) else HTTPStatus(exc.status_code).phrase
     return error_response(exc.status_code, message, headers=exc.headers)
@@ -194,6 +227,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="ResearchPilot API",
         version="0.1.0",
         lifespan=lifespan,
+        # Interactive docs are a dev convenience the app itself never uses (the web client's
+        # types come from scripts/export_openapi.py calling app.openapi() directly), and
+        # disabling them lets the CSP below be maximally strict (RP-49).
+        docs_url=None,
+        redoc_url=None,
         # Every error, validation errors included, has the ErrorBody shape.
         responses={
             "default": {"model": ErrorBody, "description": "Error"},
@@ -201,6 +239,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         },
     )
     app.add_middleware(RequestContextMiddleware)
+    # Outermost, so its headers apply even to RequestContextMiddleware's own 500 fallback body.
+    app.add_middleware(SecurityHeadersMiddleware)
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.add_exception_handler(QuotaExceeded, _quota_exceeded)
