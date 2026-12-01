@@ -6,6 +6,7 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogContentText from "@mui/material/DialogContentText";
 import DialogTitle from "@mui/material/DialogTitle";
+import Link from "@mui/material/Link";
 import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import Table from "@mui/material/Table";
@@ -15,6 +16,7 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 import { useState } from "react";
+import { Link as RouterLink } from "react-router";
 
 import { errorMessage } from "../api/errors";
 import {
@@ -95,7 +97,11 @@ export function Dashboard() {
             <TableBody>
               {reports.map((report) => (
                 <TableRow key={report.id}>
-                  <TableCell>{report.topic}</TableCell>
+                  <TableCell>
+                    <Link component={RouterLink} to={`/reports/${encodeURIComponent(report.id)}`}>
+                      {report.topic}
+                    </Link>
+                  </TableCell>
                   <TableCell>
                     <StatusChip status={report.status} />
                   </TableCell>
