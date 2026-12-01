@@ -747,6 +747,26 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 - Create: `scripts/seed_demo.py`: a demo user plus 2 pre-generated reports with analysis and an ingested KB, so the live presentation still works if a free tier is rate-limited that day.
 - Deps: T21 · Completeness 8/10
 
+**T55. Windows bare-metal dev environment fails on psycopg async** (ticket RP-55; RP-53/RP-54 are
+earlier ad-hoc tickets with the same "T<n>" title numbering that were never added back into this plan)
+- Found while running T50's `load_smoke.py` on a native Windows machine (not WSL, not a container):
+  `alembic upgrade head`, `uvicorn app.main:app` (`make dev-api`) and `arq app.worker.main.WorkerSettings`
+  (`make dev-worker`) all fail at their first database connection with
+  `psycopg.InterfaceError: Psycopg cannot use the 'ProactorEventLoop' to run in async mode.` psycopg 3's
+  async mode needs a selector event loop; Python's default asyncio policy on Windows is
+  `WindowsProactorEventLoopPolicy`, which psycopg3 explicitly rejects.
+- Confirmed working on the same machine: `make up` (Postgres + Redis in Docker) plus the containerized
+  `app`/`worker` Compose profiles (`make stack` / `docker compose -f deploy/docker-compose.yml --profile
+  app --profile worker up -d --build --wait`), since those run the API and worker inside Linux containers.
+  A venv-local `sitecustomize.py` forcing `asyncio.WindowsSelectorEventLoopPolicy()` did **not** fix the
+  bare-metal path (`uv run` appears to isolate site customization), so this needs a real code fix, not a
+  local workaround.
+- Options: set the selector event loop policy explicitly in each native entrypoint
+  (`app/main.py`, `app/worker/main.py`, `migrations/env.py`) when `sys.platform == "win32"`; or decide
+  bare `make dev-api` / `make dev-worker` / `make migrate` are WSL/Linux/macOS-only and document that,
+  pointing native Windows contributors at `make stack` instead.
+- Deps: none · Completeness: investigation only, no fix yet
+
 **Milestone M3: evaluation report with the v1 vs v2 comparison, docs, and a demo-ready local setup rehearsed on the presenting laptop.**
 
 ### Parallel lanes after Phase 0
@@ -756,7 +776,7 @@ Lane A  Research agent   T9 → T10 → T11 → T12 → T13 → T14 → T15 → 
 Lane B  Platform API     T18 → T19 → T22 → (T20, T21 after T15)
 Lane C  Web              T23 → T25 / T26 / T27 / T28 → T29 → T38 → T43
 Lane D  CI + eval        T32 → T44 → T47 → T45 → T46 → T48   (T30, T31, T33-T35 canceled)
-Lane A/B after M1        T39 → T40 → T41 → T42 ; T46 → T48 ; T49 to T52
+Lane A/B after M1        T39 → T40 → T41 → T42 ; T46 → T48 ; T49 to T52, T55
 ```
 
 ---
