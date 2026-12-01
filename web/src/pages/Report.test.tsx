@@ -23,7 +23,9 @@ import { FakeEventSource } from "../test/fakeEventSource";
 // Run progress and the outline (RP-59): progress shows until the first draft is written (Retry
 // on a failed run); an awaiting outline is shown to edit and approve, which posts it, locks, and
 // the page refreshes through research until the sections arrive; a refused approval (quota or
-// wrong state) shows the server's message and unlocks Approve again.
+// wrong state) shows the server's message and unlocks Approve again. After Retry (RP-62), the
+// page keeps refreshing while the stream reports a status it doesn't have yet, so the sections
+// appear without a reload.
 
 beforeEach(() => {
   FakeEventSource.install(); // the analysis panel follows the report's event stream
@@ -218,6 +220,30 @@ test.each([
 
   expect(await within(outline).findByRole("alert")).toHaveTextContent(msg);
   expect(within(outline).getByRole("button", { name: "Approve outline" })).toBeEnabled();
+});
+
+test("after Retry the page catches up with the stream and shows the sections", async () => {
+  useFakeClock();
+  serveRun("failed");
+  const posts = recordPosts();
+  renderAt("/reports/rep-1");
+
+  const progress = await screen.findByRole("region", { name: "Report progress" });
+  const source = FakeEventSource.latest();
+  source.open();
+  source.emit("status", { status: "failed" }, 1);
+  fireEvent.click(within(progress).getByRole("button", { name: "Retry" }));
+  // Accepted; the API still says `failed` until the worker picks the job up.
+  await waitFor(() => expect(posts).toEqual([{ path: "/api/reports/rep-1/retry", body: null }]));
+
+  // The worker resumes and finishes; only the stream says so.
+  source.emit("status", { status: "researching" }, 2);
+  source.emit("status", { status: "awaiting_feedback" }, 3);
+  serveReport({ updated_at: "2026-11-30T09:40:00Z" });
+  await nextPoll();
+
+  expect(await screen.findByRole("heading", { level: 2, name: "Costs" })).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Report progress" })).toBeNull();
 });
 
 test("an unknown report shows not found", async () => {

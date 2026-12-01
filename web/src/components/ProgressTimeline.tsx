@@ -5,9 +5,9 @@ import Step from "@mui/material/Step";
 import StepLabel from "@mui/material/StepLabel";
 import Stepper from "@mui/material/Stepper";
 import Typography from "@mui/material/Typography";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import { useRetryReportMutation } from "../api/reports";
+import { type ReportStatus, useRetryReportMutation } from "../api/reports";
 import { useRunEvents, type Connection, type RunState, type Stage } from "../hooks/useRunEvents";
 
 const STEPS: { stage: Stage; label: string }[] = [
@@ -32,9 +32,22 @@ function describe(run: RunState, connection: Connection): string {
   return connection === "reconnecting" ? `${text} · Reconnecting…` : text;
 }
 
-/** Live progress of a report run: planning → researching N/M sections → verifying → ready. */
-export function ProgressTimeline({ reportId }: { reportId: string }) {
+/**
+ * Live progress of a report run: planning → researching N/M sections → verifying → ready.
+ * `onStatus` hears every status the stream reports, so the page can tell when its copy of the
+ * report is behind (RP-62).
+ */
+export function ProgressTimeline({
+  reportId,
+  onStatus,
+}: {
+  reportId: string;
+  onStatus?: (status: ReportStatus) => void;
+}) {
   const { run, connection } = useRunEvents(reportId);
+  useEffect(() => {
+    if (run.status !== null) onStatus?.(run.status);
+  }, [run.status, onStatus]);
   const [retryReport, retry] = useRetryReportMutation();
   // The event id when Retry was clicked. The outcome (accepted, or refused) belongs to that
   // moment of the run: once a newer event arrives, the button and warning reset.

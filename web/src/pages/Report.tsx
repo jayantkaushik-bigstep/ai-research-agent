@@ -3,7 +3,7 @@ import CircularProgress from "@mui/material/CircularProgress";
 import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useParams } from "react-router";
 
 import { errorMessage, formatResetTime, quotaResetAt } from "../api/errors";
@@ -72,6 +72,15 @@ function OutlineReview({ reportId, outline }: { reportId: string; outline: Outli
 export function Report() {
   const { reportId = "" } = useParams();
   const [polling, setPolling] = useState(false);
+  // The last status the progress stream reported, for the report it belongs to (RP-62).
+  const [live, setLive] = useState<{ reportId: string; status: ReportStatus } | null>(null);
+  const onLiveStatus = useCallback(
+    (status: ReportStatus) =>
+      setLive((prev) =>
+        prev?.reportId === reportId && prev.status === status ? prev : { reportId, status },
+      ),
+    [reportId],
+  );
   // A feedback or finalize request the server accepted. The report can stay `awaiting_feedback`
   // until the worker picks the job up, so the page stays locked and refreshing until then.
   const [accepted, setAccepted] = useState<{
@@ -96,7 +105,12 @@ export function Report() {
       : null;
   // Step-by-step progress comes over SSE (the timeline, RP-26); the page itself refreshes while
   // the worker is busy, so it shows the outline, the sections or the failure once they're ready.
-  const shouldPoll = (report !== undefined && isActive(report.status)) || waitingFor !== null;
+  // It also refreshes while the stream reports a status the page doesn't have yet: after Retry
+  // the API still says `failed` until the worker picks the job up, and `failed` isn't active.
+  const behindStream =
+    report !== undefined && live?.reportId === report.id && live.status !== report.status;
+  const shouldPoll =
+    (report !== undefined && isActive(report.status)) || waitingFor !== null || behindStream;
   if (shouldPoll !== polling) setPolling(shouldPoll);
 
   const sourcesByLabel = useMemo(
@@ -143,7 +157,11 @@ export function Report() {
       {RUN_STATUSES.has(report.status) && (
         <Paper variant="outlined" sx={{ p: 2, mb: 4 }}>
           {/* Keyed by report: a fresh event stream and Retry state per report. */}
-          <ProgressTimeline key={`progress-${report.id}`} reportId={report.id} />
+          <ProgressTimeline
+            key={`progress-${report.id}`}
+            reportId={report.id}
+            onStatus={onLiveStatus}
+          />
         </Paper>
       )}
       {report.status === "awaiting_outline" && report.outline && (

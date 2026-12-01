@@ -25,7 +25,10 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
   2xx still showed `awaiting_feedback`: the page didn't lock or poll, and a user could send a
   second request, answer a clarification twice, or finalize mid-revision → after an accepted
   request the client locks and polls until `updated_at` or the status moves; preferably the API
-  sets the busy status in the same transaction as its state guard, before enqueueing.
+  sets the busy status in the same transaction as its state guard, before enqueueing. Recurred
+  in RP-62: Retry leaves the report `failed` until the worker resumes, so the report page cached
+  `failed`, stopped refreshing, and only the live progress showed "Report ready" → while the
+  event stream reports a status the page's copy doesn't have, the page keeps refreshing.
 
 - **Idempotency test that a state guard already passes** (near-miss, RP-20) — the "duplicate
   resume is ignored" test repeated an outline answer after the run had moved on to feedback, so
