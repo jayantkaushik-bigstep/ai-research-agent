@@ -80,11 +80,11 @@ The web app is on http://localhost:5173 and proxies `/api` to the API on http://
 ```bash
 cp .env.example .env
 make up                   # only Postgres + Redis in Docker
-make install
+make install              # backend (uv) + web (npm ci) deps, pre-commit hooks
 make migrate
 make dev-api              # in one terminal
-make dev-worker           # in another (once RP-20 lands)
-cd web && npm install && npm run dev
+make dev-worker           # in another
+make dev-web              # in a third: http://localhost:5173
 ```
 
 Set `LLM_PROVIDER=fake` and `SEARCH_PROVIDER=fake` to run without API keys.
