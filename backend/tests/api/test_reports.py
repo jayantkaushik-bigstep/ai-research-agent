@@ -16,7 +16,8 @@ Covered:
   transaction and a fresh resume key; wrong state → 409 with nothing enqueued; a repeated
   approval (also concurrent) → one job only; feedback quota per report → 429 (`reset_at` null)
 - section versions oldest first; unknown or foreign report or section → 404 on every endpoint
-  (the analysis endpoints of RP-37 included; their own tests are in `test_analysis.py`)
+  (the analysis and kb endpoints of RP-37/RP-56 included; their own tests are in `test_analysis.py`
+  and `test_kb.py`)
 - `GET /api/quota`
 """
 
@@ -481,6 +482,7 @@ def _endpoints(report_id: uuid.UUID, section_id: uuid.UUID) -> list[tuple[str, s
         ("POST", f"{base}/retry", None),
         ("POST", f"{base}/analysis", None),
         ("GET", f"{base}/analysis", None),
+        ("POST", f"{base}/kb", None),
     ]
 
 

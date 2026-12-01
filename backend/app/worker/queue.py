@@ -11,6 +11,7 @@ from arq.connections import ArqRedis
 START_REPORT = "start_report"
 RESUME_REPORT = "resume_report"
 RUN_ANALYSIS = "run_analysis"
+INGEST_REPORT = "ingest_report"
 
 
 def analysis_job_id(report_id: object) -> str:
@@ -18,6 +19,11 @@ def analysis_job_id(report_id: object) -> str:
     queued or running. `run_analysis` keeps no result (`keep_result=0`, `app.worker.main`), so
     the id is free again as soon as the job ends."""
     return f"analysis:{report_id}"
+
+
+def ingest_job_id(report_id: object) -> str:
+    """One ingest job per report at a time, same reasoning as `analysis_job_id`."""
+    return f"ingest:{report_id}"
 
 
 class ArqJobQueue:
