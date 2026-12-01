@@ -12,13 +12,7 @@ export const api = createApi({
   reducerPath: "api",
   baseQuery: fetchBaseQuery({
     baseUrl: "/api",
-    // Auth is the server's HttpOnly session cookie; no token is ever kept in JS.
     credentials: "include",
-    prepareHeaders: (headers) => {
-      // The backend refuses mutations without it (CSRF defence alongside the origin check).
-      headers.set("X-CSRF", "1");
-      return headers;
-    },
   }),
   endpoints: (build) => ({
     getHealth: build.query<Schemas["Health"], void>({ query: () => "/health" }),

@@ -147,7 +147,6 @@ describe("asking", () => {
 
     const request = requests[0];
     expect(request.url).toMatch(/\/api\/chats\/chat-1\/messages$/);
-    expect(request.headers.get("X-CSRF")).toBe("1");
     expect(await request.json()).toEqual({ content: "How much does installation cost?" });
 
     // A follow-up stays in the same chat session.

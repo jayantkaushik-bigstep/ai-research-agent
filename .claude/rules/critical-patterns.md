@@ -79,7 +79,10 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
   read → a comment describing a security control is not evidence the control exists; grep the
   backend for the claimed check before trusting a frontend comment about it. Tracked as a new
   ticket to either implement the check or remove the stale code and comments; not fixed here
-  (CSRF/Origin implementation was out of RP-49's scope).
+  (CSRF/Origin implementation was out of RP-49's scope). Resolved in RP-54: removed the `X-CSRF`
+  header send and the false CSRF/Origin/session-cookie comments in `baseApi.ts`, `chat.ts` and
+  `vite.config.ts`, and the unused `allowed_origin` field in `config.py` — there is no
+  session-cookie auth to protect, so no backend check was built instead.
 
 - **Components built but never mounted** (near-miss, RP-59) — the outline editor (T27) and
   progress timeline (T26) were built and unit-tested on their own, but no task wired them into
