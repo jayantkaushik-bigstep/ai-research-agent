@@ -767,6 +767,34 @@ earlier ad-hoc tickets with the same "T<n>" title numbering that were never adde
   bare `make dev-api` / `make dev-worker` / `make migrate` are WSL/Linux/macOS-only and document that,
   pointing native Windows contributors at `make stack` instead.
 - Deps: none · Completeness: investigation only, no fix yet
+- **Resolved**, in two parts plus a related fix found while verifying on a native Windows machine:
+  1. `app/config.py` sets `asyncio.WindowsSelectorEventLoopPolicy()` at import time when
+     `sys.platform == "win32"` (a no-op elsewhere). `app.config` is one of the first `app.*` imports in
+     `app/worker/main.py`, `migrations/env.py` and `tests/conftest.py`, so this one guarded call fixes
+     arq, alembic and the test suite, before any of them creates their event loop. It does **not** fix
+     uvicorn: confirmed by running `uvicorn app.main:app` with only this change, which still raised the
+     exact `ProactorEventLoop` error. uvicorn 0.36+ (installed here: 0.55.0) picks its loop by passing an
+     explicit `loop_factory` to `asyncio.run` (`uvicorn.loops.asyncio.asyncio_loop_factory` returns
+     `asyncio.ProactorEventLoop` outright on `win32`), which bypasses the global event loop policy
+     entirely — setting the policy after the fact has no effect on a loop already created with the old
+     factory.
+  2. `app/winloop.py` adds a custom uvicorn loop factory (`loop_factory`) that returns a
+     `SelectorEventLoop` on `win32` and otherwise defers to uvicorn's own `auto_loop_factory`. The
+     `dev-api` Make target now passes `--loop app.winloop:loop_factory`, which uvicorn resolves and calls
+     before creating its loop.
+  3. Found while verifying both: once the event loop is fixed, `DATABASE_URL=...@localhost:5432/...` and
+     `REDIS_URL=redis://localhost:6379/0` (the `.env.example` / `Settings` defaults) became the next
+     failure — on this native Windows machine, a raw `asyncio` TCP connect to `localhost` took ~2s
+     (IPv6-then-IPv4 fallback against Docker Desktop's IPv4-only port proxy) versus ~1ms for `127.0.0.1`,
+     and `psycopg_pool`'s `AsyncConnectionPool` reliably timed out after 30s against `localhost` (worked
+     instantly against `127.0.0.1`). Both the `.env.example` template and the `Settings` class defaults
+     in `app/config.py` now use `127.0.0.1`; `deploy/docker-compose.yml` already overrides both to the
+     compose service names and needed no change.
+  Verified on a native Windows machine: `alembic upgrade head`, the full backend test suite (592 tests;
+  the one `arq Worker.close()` failure is tracked separately as RP-57), and `uvicorn app.main:app --loop
+  app.winloop:loop_factory` followed by `GET /api/ready` returning `{"database": "ok", "redis": "ok"}`
+  all succeeded with no code changes to `app/main.py` or `app/worker/main.py` beyond what their shared
+  imports already pick up.
 
 **Milestone M3: evaluation report with the v1 vs v2 comparison, docs, and a demo-ready local setup rehearsed on the presenting laptop.**
 

@@ -3,7 +3,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.config import REPO_ROOT, Settings
+from app.config import REPO_ROOT, Settings, _event_loop_policy_class
 
 PROD_SECRET = "test-jwt-secret-" + "x" * 40  # synthetic, long enough for prod
 GROQ_KEY = "test-groq-key-xxxx"
@@ -44,6 +44,16 @@ def test_env_example_template_loads() -> None:
     # The committed template must stay a working dev config (fake providers, no keys)
     s = Settings(_env_file=REPO_ROOT / ".env.example")
     assert (s.env, s.llm_provider, s.search_provider) == ("dev", "fake", "fake")
+    # 127.0.0.1, not localhost: the slow IPv6-then-IPv4 fallback on native Windows can blow
+    # the connection pool's timeout once the selector event loop policy is in effect (RP-55)
+    assert "127.0.0.1" in s.database_url
+    assert "127.0.0.1" in s.redis_url
+
+
+def test_default_database_and_redis_urls_use_127_0_0_1() -> None:
+    s = make()
+    assert "127.0.0.1" in s.database_url
+    assert "127.0.0.1" in s.redis_url
 
 
 def test_reads_environment_variables(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -166,3 +176,14 @@ def test_errors_never_include_secret_values() -> None:
 
 def test_secrets_are_masked_in_repr() -> None:
     assert GROQ_KEY not in repr(prod())
+
+
+def test_windows_gets_the_selector_event_loop_policy() -> None:
+    # psycopg3's async mode rejects Windows's default ProactorEventLoop (RP-55); this is the
+    # decision import time acts on, checked here without mutating the real global policy.
+    assert _event_loop_policy_class("win32") == "WindowsSelectorEventLoopPolicy"
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin", "cygwin"])
+def test_other_platforms_keep_the_default_event_loop_policy(platform: str) -> None:
+    assert _event_loop_policy_class(platform) is None

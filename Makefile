@@ -45,8 +45,11 @@ migrate: ## Apply database migrations to the dev database (needs `make up`)
 	cd $(BACKEND) && uv run alembic upgrade head
 
 # SSE streams never end by themselves, so shutdown and --reload wait at most 3 s for them.
+# --loop app.winloop:loop_factory: uvicorn's own loop choice ignores the asyncio event loop
+# policy and picks ProactorEventLoop outright on native Windows, which psycopg3's async mode
+# refuses (RP-55); the custom factory defers to uvicorn's normal pick on every other platform.
 dev-api: ## Run the API with auto-reload on :8000 (needs `make up`)
-	cd $(BACKEND) && uv run uvicorn app.main:app --reload --port 8000 --timeout-graceful-shutdown 3
+	cd $(BACKEND) && uv run uvicorn app.main:app --reload --port 8000 --timeout-graceful-shutdown 3 --loop app.winloop:loop_factory
 
 dev-worker: ## Run the arq worker (needs `make up`; restart it to pick up code changes)
 	cd $(BACKEND) && uv run arq app.worker.main.WorkerSettings
