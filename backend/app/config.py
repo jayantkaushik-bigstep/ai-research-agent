@@ -43,7 +43,6 @@ class Settings(BaseSettings):
     )
     redis_url: str = "redis://localhost:6379/0"
     jwt_secret: SecretStr | None = None
-    allowed_origin: str = "http://localhost:5173"
 
     # LLM
     llm_provider: LLMProvider = "fake"

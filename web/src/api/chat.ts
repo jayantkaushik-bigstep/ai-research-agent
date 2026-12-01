@@ -188,8 +188,8 @@ async function httpError(response: Response): Promise<ChatError> {
  *
  * This is a POST, so it can't use `EventSource` (GET only, as the report progress stream in
  * useRunEvents does): it reads the response body with `fetch` and parses SSE itself. It sends
- * the same credentials and `X-CSRF` header as the RTK Query base API. A dropped stream is not
- * retried: re-sending would ask (and bill) the question twice.
+ * the same credentials as the RTK Query base API. A dropped stream is not retried: re-sending
+ * would ask (and bill) the question twice.
  */
 export async function askQuestion(
   chatId: string,
@@ -202,7 +202,6 @@ export async function askQuestion(
     headers: {
       "Content-Type": "application/json",
       Accept: "text/event-stream",
-      "X-CSRF": "1",
     },
     body: JSON.stringify({ content } satisfies AskBody),
     signal,

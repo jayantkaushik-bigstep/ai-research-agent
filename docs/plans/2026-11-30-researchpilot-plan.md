@@ -233,7 +233,7 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 
 **T2. Settings**
 - Create: `backend/app/config.py`, a pydantic-settings `Settings` with:
-  - `ENV`, `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `ALLOWED_ORIGIN`
+  - `ENV`, `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`
   - `LLM_PROVIDER`, `LLM_FALLBACK_PROVIDER`, `MODEL_FAST`, `MODEL_STRONG`
   - `SEARCH_PROVIDER`, `TAVILY_API_KEY`, `GROQ_API_KEY`, `GOOGLE_API_KEY`
   - `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`
@@ -507,10 +507,10 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
 **T23. Web scaffold**
 - Create `web/`:
   - Vite + React 19 + TS, MUI v5, React Router
-  - RTK Query base API (`credentials: "include"`, `X-CSRF: 1`)
+  - RTK Query base API (`credentials: "include"`)
   - `npm run gen:api` (openapi-typescript → `src/api/types.ts`)
   - MSW handlers, ESLint, Vitest + Testing Library
-- Tests: the app renders; the API client sends the CSRF header and credentials
+- Tests: the app renders; the API client sends credentials
 - Deps: T22 · Completeness 8/10
 
 **T24. Auth pages: canceled** (RP-24). No login screens; the app opens straight to the dashboard.
