@@ -81,6 +81,13 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
   ticket to either implement the check or remove the stale code and comments; not fixed here
   (CSRF/Origin implementation was out of RP-49's scope).
 
+- **Components built but never mounted** (near-miss, RP-59) — the outline editor (T27) and
+  progress timeline (T26) were built and unit-tested on their own, but no task wired them into
+  the report page and the client had no approve-outline call, so every report stopped at
+  "Outline ready" with no way forward and no visible progress, while all tests passed → a
+  component task names the page that renders it (or the task that will), and a page test
+  drives the user flow through each status the page can be in.
+
 ## Watch-list
 
 Risks for this project that haven't bitten yet:

@@ -6,15 +6,66 @@ import Typography from "@mui/material/Typography";
 import { useMemo, useState } from "react";
 import { useParams } from "react-router";
 
-import { ACTIVE_POLL_MS, revisingSectionIds, useGetReportQuery } from "../api/reports";
+import { errorMessage, formatResetTime, quotaResetAt } from "../api/errors";
+import {
+  ACTIVE_POLL_MS,
+  isActive,
+  type Outline,
+  type ReportStatus,
+  revisingSectionIds,
+  useApproveOutlineMutation,
+  useGetReportQuery,
+} from "../api/reports";
 import { AnalysisPanel } from "../components/AnalysisPanel";
 import { ChatWindow } from "../components/ChatWindow";
 import { FeedbackBox, FinalizeButton } from "../components/FeedbackBox";
+import { OutlineEditor } from "../components/OutlineEditor";
+import { ProgressTimeline } from "../components/ProgressTimeline";
 import { ReferenceList } from "../components/ReferenceList";
 import { SectionView } from "../components/SectionView";
 
+/** Before the first draft is written: the run's live progress (and Retry, once it failed). */
+const RUN_STATUSES: ReadonlySet<ReportStatus> = new Set([
+  "queued",
+  "planning",
+  "awaiting_outline",
+  "researching",
+  "failed",
+]);
+
 /**
- * A research report: sections in outline order, the cited sources, its analysis, then chat
+ * The planned outline, to edit and approve (RP-59). Research starts once it's approved: the API
+ * sets the report `researching` in the same transaction, so the refetch hides this box.
+ */
+function OutlineReview({ reportId, outline }: { reportId: string; outline: Outline }) {
+  const [approveOutline, approval] = useApproveOutlineMutation();
+  const resetAt = quotaResetAt(approval.error);
+  return (
+    <Paper variant="outlined" component="section" aria-label="Outline" sx={{ p: 2, mb: 4 }}>
+      <Typography variant="h5" component="h2" gutterBottom>
+        Review the outline
+      </Typography>
+      <Typography color="text.secondary" sx={{ mb: 2 }}>
+        Edit, add, remove or reorder sections, then approve the outline to start the research.
+      </Typography>
+      {approval.isError && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {errorMessage(approval.error)}
+          {resetAt && ` Try again after ${formatResetTime(resetAt)}.`}
+        </Alert>
+      )}
+      <OutlineEditor
+        outline={outline}
+        disabled={approval.isLoading || approval.isSuccess}
+        onApprove={(approved) => void approveOutline({ reportId, outline: approved })}
+      />
+    </Paper>
+  );
+}
+
+/**
+ * A research report: its live progress and, once planned, the outline to approve; then the
+ * sections in outline order, the cited sources, its analysis, then chat
  * about it. While it waits for feedback, each section takes a change request, the whole report
  * takes one, and it can be finalized.
  */
@@ -43,8 +94,9 @@ export function Report() {
     (accepted.kind === "finalize" || report.updated_at === accepted.updatedAt)
       ? accepted.kind
       : null;
-  // Live research progress comes over SSE (RP-26); this page only refreshes for feedback.
-  const shouldPoll = report?.status === "revising" || waitingFor !== null;
+  // Step-by-step progress comes over SSE (the timeline, RP-26); the page itself refreshes while
+  // the worker is busy, so it shows the outline, the sections or the failure once they're ready.
+  const shouldPoll = (report !== undefined && isActive(report.status)) || waitingFor !== null;
   if (shouldPoll !== polling) setPolling(shouldPoll);
 
   const sourcesByLabel = useMemo(
@@ -88,6 +140,20 @@ export function Report() {
       <Typography variant="h4" component="h1" gutterBottom>
         {report.topic}
       </Typography>
+      {RUN_STATUSES.has(report.status) && (
+        <Paper variant="outlined" sx={{ p: 2, mb: 4 }}>
+          {/* Keyed by report: a fresh event stream and Retry state per report. */}
+          <ProgressTimeline key={`progress-${report.id}`} reportId={report.id} />
+        </Paper>
+      )}
+      {report.status === "awaiting_outline" && report.outline && (
+        // Keyed by the report's version: a re-planned outline replaces any edits in progress.
+        <OutlineReview
+          key={`outline-${report.id}-${report.updated_at}`}
+          reportId={report.id}
+          outline={report.outline}
+        />
+      )}
       {report.status === "done" && (
         <Alert severity="success" sx={{ mb: 3 }}>
           This report is finalized.
@@ -134,7 +200,8 @@ export function Report() {
           onFeedbackSent={accept("feedback")}
         />
       ))}
-      <ReferenceList sources={report.sources} />
+      {/* Nothing to cite before the first draft. */}
+      {sections.length > 0 && <ReferenceList sources={report.sources} />}
       {/* Analysis (RP-38) and chat (RP-43) need the finished sections. */}
       {settled && (
         <AnalysisPanel

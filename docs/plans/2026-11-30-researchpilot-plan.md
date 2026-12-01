@@ -541,6 +541,7 @@ Legend: **Seq** = must run in order · **Par** = can run alongside its siblings 
   - section version diff
   - `unverified` claims visibly marked
 - Tests: citation maps to the right source; `<script>` in content is rendered inert; diff shows changes
+- (Updated during RP-59: the page also renders T26's `ProgressTimeline` while the report is `queued`, `planning`, `awaiting_outline`, `researching` or `failed` (Retry there), and T27's `OutlineEditor` while `awaiting_outline`, from `outline` in `GET /api/reports/{id}`; Approve posts `POST …/outline` (the API sets `researching` in the same transaction, so the refetch hides the editor). The page refreshes every 5 s while the report is active, so the outline, sections or failure appear without a reload; references are hidden until there are sections.)
 - Deps: T23 · Completeness 9/10
 
 **T29. Feedback UX**

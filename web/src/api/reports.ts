@@ -1,7 +1,7 @@
 import { api } from "./baseApi";
 
-// Report list, creation, deletion and the daily quota (RP-25), one report's view (RP-28), and
-// feedback and finalize (RP-29).
+// Report list, creation, deletion and the daily quota (RP-25), one report's view (RP-28),
+// outline approval (RP-59), and feedback and finalize (RP-29).
 //
 // These types mirror what the reports API (RP-21) and quotas (RP-18) will return; the status
 // values match `ReportStatus` in backend/app/db/models.py. Switch to the generated types in
@@ -104,8 +104,26 @@ export interface ReportSection {
   claims: ReportClaim[];
 }
 
+/**
+ * One section of the planned outline (`OutlineSection` in backend/app/schemas/reports.py). Keep
+ * a planned section's `id` when sending it back; an added section gets a fresh one.
+ */
+export interface OutlineSection {
+  id: string;
+  title: string;
+  subtopics: string[];
+  queries: string[];
+}
+
+/** The planned outline, and the body of `POST /api/reports/{id}/outline` (in report order). */
+export interface Outline {
+  sections: OutlineSection[];
+}
+
 /** `GET /api/reports/{id}` */
 export interface ReportDetail extends ReportSummary {
+  /** The outline waiting for approval while the report is `awaiting_outline`; null otherwise. */
+  outline: Outline | null;
   /** Whether the report is in the chat knowledge base (`reports.kb_ingested`, RP-43). */
   kb_ingested: boolean;
   sections: ReportSection[];
@@ -194,6 +212,19 @@ const reportsApi = api.enhanceEndpoints({ addTagTypes: ["Report", "Quota"] }).in
       query: (id) => ({ url: `/reports/${encodeURIComponent(id)}/retry`, method: "POST" }),
       invalidatesTags: (_result, _error, id) => [{ type: "Report", id }],
     }),
+    // Approves the planned outline, as edited (RP-59). The API sets the report `researching` in
+    // the same transaction as its state guard, so the refetch already shows research started.
+    approveOutline: build.mutation<unknown, { reportId: string; outline: Outline }>({
+      query: ({ reportId, outline }) => ({
+        url: `/reports/${encodeURIComponent(reportId)}/outline`,
+        method: "POST",
+        body: outline,
+      }),
+      invalidatesTags: (_result, _error, { reportId }) => [
+        { type: "Report", id: "LIST" },
+        { type: "Report", id: reportId },
+      ],
+    }),
     sendFeedback: build.mutation<unknown, FeedbackRequest & { reportId: string }>({
       query: ({ reportId, ...body }) => ({
         url: `/reports/${encodeURIComponent(reportId)}/feedback`,
@@ -220,6 +251,7 @@ export const {
   useCreateReportMutation,
   useDeleteReportMutation,
   useRetryReportMutation,
+  useApproveOutlineMutation,
   useSendFeedbackMutation,
   useFinalizeReportMutation,
 } = reportsApi;

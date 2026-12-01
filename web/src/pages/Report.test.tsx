@@ -20,6 +20,10 @@ import { FakeEventSource } from "../test/fakeEventSource";
 // posts, locks and refreshes until the report is done; a finalized report has no feedback
 // controls. Refreshes are driven with fake timers (polling every ACTIVE_POLL_MS). Analysis
 // (RP-38): its refs scroll to and focus the section heading or the reference they point to.
+// Run progress and the outline (RP-59): progress shows until the first draft is written (Retry
+// on a failed run); an awaiting outline is shown to edit and approve, which posts it, locks, and
+// the page refreshes through research until the sections arrive; a refused approval (quota or
+// wrong state) shows the server's message and unlocks Approve again.
 
 beforeEach(() => {
   FakeEventSource.install(); // the analysis panel follows the report's event stream
@@ -92,8 +96,128 @@ test("renders the report's sections in outline order, its references, analysis, 
   expect(reportField()).toBeEnabled();
   expect(finalizeButton()).toBeEnabled();
   expect(screen.queryByText("Revising…")).not.toBeInTheDocument();
+  // Written: no run progress and no outline to approve.
+  expect(screen.queryByRole("region", { name: "Report progress" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Outline" })).toBeNull();
   // The report isn't ingested yet, so the chat offers to prepare it.
   expect(screen.getByRole("button", { name: "Prepare for questions" })).toBeInTheDocument();
+});
+
+const plannedOutline = {
+  sections: [
+    { id: "sec-1", title: "Performance", subtopics: ["Below freezing"], queries: ["q1"] },
+    { id: "sec-2", title: "Costs", subtopics: [], queries: ["q2"] },
+  ],
+};
+
+/** Serves a report that hasn't been written yet: no sections or sources. */
+function serveRun(status: ReportDetail["status"], changes: Partial<ReportDetail> = {}) {
+  const report: ReportDetail = {
+    ...sampleReport,
+    sections: [],
+    sources: [],
+    outline: null,
+    status,
+    ...changes,
+  };
+  server.use(http.get("/api/reports/:reportId", () => HttpResponse.json(report)));
+}
+
+test.each([
+  ["queued", "Planning the outline"],
+  ["planning", "Planning the outline"],
+  ["researching", "Researching"],
+  ["failed", "Run failed"],
+] as const)("a %s report shows its live progress", async (status, text) => {
+  serveRun(status);
+  renderAt("/reports/rep-1");
+
+  const progress = await screen.findByRole("region", { name: "Report progress" });
+  const source = FakeEventSource.latest();
+  source.open();
+  source.emit("status", { status }, 1);
+  expect(within(progress).getByRole("status")).toHaveTextContent(text);
+  const retry = within(progress).queryByRole("button", { name: "Retry" });
+  expect(retry !== null).toBe(status === "failed");
+  expect(screen.queryByRole("region", { name: "Outline" })).toBeNull();
+  expect(screen.queryByRole("form", { name: "Feedback on the report" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "References" })).toBeNull();
+});
+
+test("an outline awaiting approval can be edited and approved, then research runs", async () => {
+  useFakeClock();
+  serveRun("awaiting_outline", { outline: plannedOutline });
+  // Like the API: the report is `researching` by the time the approval is accepted.
+  server.use(
+    http.post("/api/reports/:reportId/outline", () => {
+      serveRun("researching", { updated_at: "2026-11-30T09:30:00Z" });
+      return new HttpResponse(null, { status: 202 });
+    }),
+  );
+  const posts = recordPosts();
+  renderAt("/reports/rep-1");
+
+  const outline = await screen.findByRole("region", { name: "Outline" });
+  const source = FakeEventSource.latest();
+  source.open();
+  source.emit("status", { status: "awaiting_outline" }, 1);
+  expect(within(region("Report progress")).getByRole("status")).toHaveTextContent(
+    "Outline ready for your review",
+  );
+  expect(within(outline).getByLabelText("Section 1 title")).toHaveValue("Performance");
+  fireEvent.change(within(outline).getByLabelText("Section 2 title"), {
+    target: { value: "Running costs" },
+  });
+  fireEvent.click(within(outline).getByRole("button", { name: "Approve outline" }));
+
+  // Sent as edited, ids and queries kept.
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0]).toEqual({
+    path: "/api/reports/rep-1/outline",
+    body: {
+      sections: [
+        { id: "sec-1", title: "Performance", subtopics: ["Below freezing"], queries: ["q1"] },
+        { id: "sec-2", title: "Running costs", subtopics: [], queries: ["q2"] },
+      ],
+    },
+  });
+  // The refetch after the approval hides the outline; progress stays.
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Outline" })).toBeNull());
+  expect(region("Report progress")).toBeInTheDocument();
+
+  // Research ends: the page keeps refreshing while busy, so the sections arrive by themselves.
+  serveReport({ updated_at: "2026-11-30T09:40:00Z" });
+  await nextPoll();
+  expect(await screen.findByRole("heading", { level: 2, name: "Costs" })).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Report progress" })).toBeNull();
+});
+
+test.each([
+  [
+    "over quota",
+    429,
+    { error: "Daily LLM budget used up.", request_id: "r", reset_at: "2026-12-01T00:00:00Z" },
+    /^Daily LLM budget used up\. Try again after .+\.$/,
+  ],
+  [
+    "in the wrong state",
+    409,
+    { error: "The outline was already approved.", request_id: "r" },
+    /^The outline was already approved\.$/,
+  ],
+] as const)("a refused approval (%s) shows why and unlocks Approve", async (...cases) => {
+  const [, code, body, msg] = cases;
+  serveRun("awaiting_outline", { outline: plannedOutline });
+  server.use(
+    http.post("/api/reports/:reportId/outline", () => HttpResponse.json(body, { status: code })),
+  );
+  renderAt("/reports/rep-1");
+
+  const outline = await screen.findByRole("region", { name: "Outline" });
+  fireEvent.click(within(outline).getByRole("button", { name: "Approve outline" }));
+
+  expect(await within(outline).findByRole("alert")).toHaveTextContent(msg);
+  expect(within(outline).getByRole("button", { name: "Approve outline" })).toBeEnabled();
 });
 
 test("an unknown report shows not found", async () => {

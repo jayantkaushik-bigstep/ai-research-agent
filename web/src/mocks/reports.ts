@@ -8,6 +8,7 @@ export const sampleReport: ReportDetail = {
   topic: "Heat pumps in cold climates",
   status: "awaiting_feedback",
   kb_ingested: false,
+  outline: null,
   created_at: "2026-11-30T09:00:00Z",
   updated_at: "2026-11-30T09:20:00Z",
   sections: [
@@ -113,6 +114,9 @@ const notFound = () => HttpResponse.json({ error: "not_found", request_id: null 
 /** Reports API (RP-21) mocks. An unknown report or section is a 404, as the backend returns. */
 export const reportHandlers = [
   http.post("/api/reports/:reportId/feedback", ({ params }) =>
+    params.reportId === sampleReport.id ? new HttpResponse(null, { status: 202 }) : notFound(),
+  ),
+  http.post("/api/reports/:reportId/outline", ({ params }) =>
     params.reportId === sampleReport.id ? new HttpResponse(null, { status: 202 }) : notFound(),
   ),
   http.post("/api/reports/:reportId/finalize", ({ params }) =>

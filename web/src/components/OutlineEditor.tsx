@@ -6,18 +6,10 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { useState } from "react";
 
-// Mirrors the backend `Outline` (backend/app/agents/research/state.py). Switch to the generated
-// type in src/api/types.ts once RP-21 adds the `POST /api/reports/{id}/outline` schema.
-export interface OutlineSectionDraft {
-  id: string;
-  title: string;
-  subtopics: string[];
-  queries: string[];
-}
+import type { Outline, OutlineSection } from "../api/reports";
 
-export interface OutlineDraft {
-  sections: OutlineSectionDraft[];
-}
+export type OutlineDraft = Outline;
+export type OutlineSectionDraft = OutlineSection;
 
 const MIN_SECTIONS = 1;
 const MAX_SECTIONS = 8;
@@ -28,6 +20,8 @@ type EditableSection = Omit<OutlineSectionDraft, "subtopics"> & { subtopicsText:
 interface OutlineEditorProps {
   outline: OutlineDraft;
   onApprove: (outline: OutlineDraft) => void;
+  /** Locks Approve, e.g. while the approval is being sent. */
+  disabled?: boolean;
 }
 
 /**
@@ -37,7 +31,7 @@ interface OutlineEditorProps {
  * sections. Queries of existing sections are sent back unchanged; an added section has no
  * queries, and the backend plans them on resume.
  */
-export function OutlineEditor({ outline, onApprove }: OutlineEditorProps) {
+export function OutlineEditor({ outline, onApprove, disabled = false }: OutlineEditorProps) {
   const [sections, setSections] = useState<EditableSection[]>(() =>
     outline.sections.map(({ subtopics, ...rest }) => ({
       ...rest,
@@ -149,7 +143,7 @@ export function OutlineEditor({ outline, onApprove }: OutlineEditorProps) {
         </Typography>
       </Stack>
       {problem && <Alert severity="warning">{problem}</Alert>}
-      <Button variant="contained" disabled={problem !== null} onClick={approve}>
+      <Button variant="contained" disabled={disabled || problem !== null} onClick={approve}>
         Approve outline
       </Button>
     </Stack>
