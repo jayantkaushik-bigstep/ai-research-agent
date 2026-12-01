@@ -88,6 +88,27 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
   component task names the page that renders it (or the task that will), and a page test
   drives the user flow through each status the page can be in.
 
+- **A framework's own loop_factory silently outranks the global asyncio policy** (near-miss,
+  RP-55 review) — `asyncio.set_event_loop_policy()` only changes what `new_event_loop()` builds
+  by default; uvicorn 0.36+ instead passes an explicit `loop_factory` to `asyncio.run` and picks
+  `ProactorEventLoop` outright on `win32`, so setting the policy in `app/config.py` fixed arq,
+  alembic and the test suite but left `uvicorn app.main:app` raising the exact same
+  `psycopg.InterfaceError` it was meant to fix — the policy was already moot by the time the app
+  module (and its import-time fix) was even imported, because uvicorn builds the loop before
+  loading the app → don't trust a process-wide asyncio fix without launching the real entrypoint
+  command and hitting an endpoint that touches the thing being fixed (here, `GET /api/ready`);
+  where a library takes an explicit loop/factory argument, a global policy change can't reach it,
+  and the fix has to go through that argument instead (`app/winloop.py`, wired via
+  `--loop app.winloop:loop_factory`).
+- **A masked problem resurfaces once a deeper layer is fixed** (near-miss, RP-55 review) — with
+  `ProactorEventLoop` rejected outright, nothing ever got far enough to notice that `localhost`
+  resolves slowly (IPv6-then-IPv4 fallback against Docker Desktop's IPv4-only port proxy) on this
+  native Windows machine; fixing the event loop uncovered a second failure one layer down
+  (`psycopg_pool.PoolTimeout` after 30s against the exact same `.env.example` defaults that had
+  looked fine) → after fixing a hard failure, re-run the original repro end-to-end rather than
+  stopping at "the first error is gone"; a slow dependency a prior bug was hiding can look like a
+  clean fix until something downstream times out.
+
 ## Watch-list
 
 Risks for this project that haven't bitten yet:

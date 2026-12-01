@@ -6,12 +6,34 @@ messages never include the submitted values, so secrets don't leak into logs.
 """
 
 import secrets
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _event_loop_policy_class(platform: str) -> str | None:
+    """Name of the asyncio event loop policy class psycopg3's async mode needs on native
+    Windows (RP-55), or None elsewhere. A name, not the class itself, so this stays callable
+    (and testable) on every platform — `WindowsSelectorEventLoopPolicy` doesn't exist off
+    Windows."""
+    return "WindowsSelectorEventLoopPolicy" if platform == "win32" else None
+
+
+if (_policy_name := _event_loop_policy_class(sys.platform)) is not None:
+    # psycopg 3's async mode refuses Windows's default ProactorEventLoop outright
+    # (psycopg.InterfaceError). This module is one of the first `app.*` imports in arq
+    # (app.worker.main), alembic (migrations/env.py) and the test suite (tests/conftest.py),
+    # so setting the policy here, before any of them creates their event loop, fixes all
+    # three. It does NOT fix uvicorn (app.main): uvicorn 0.36+ passes its own explicit
+    # `loop_factory` to `asyncio.run`, which ignores the global policy entirely — that path
+    # is fixed separately in `app/winloop.py` (RP-55).
+    import asyncio
+
+    asyncio.set_event_loop_policy(getattr(asyncio, _policy_name)())
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -38,10 +60,14 @@ class Settings(BaseSettings):
 
     # Core
     env: Literal["dev", "test", "prod"] = "dev"
+    # `127.0.0.1`, not `localhost`: on native Windows, asyncio's selector event loop (needed
+    # above) resolves `localhost` via a slow IPv6-then-IPv4 fallback against Docker Desktop's
+    # port proxy, which only binds IPv4 — turning a near-instant connection into one that can
+    # exceed the connection pool's timeout (RP-55).
     database_url: str = (
-        "postgresql+psycopg://researchpilot:researchpilot@localhost:5432/researchpilot"
+        "postgresql+psycopg://researchpilot:researchpilot@127.0.0.1:5432/researchpilot"
     )
-    redis_url: str = "redis://localhost:6379/0"
+    redis_url: str = "redis://127.0.0.1:6379/0"
     jwt_secret: SecretStr | None = None
     allowed_origin: str = "http://localhost:5173"
 
