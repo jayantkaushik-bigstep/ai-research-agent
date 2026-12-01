@@ -7,6 +7,8 @@ log line carries no resume value.
 """
 
 import logging
+import signal
+import sys
 import uuid
 
 import pytest
@@ -34,6 +36,12 @@ async def test_the_worker_runs_a_report_through_both_pauses(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     install_fakes(monkeypatch)  # also turns verification off (v1), as the settings below do
+    if sys.platform == "win32":
+        # arq's Worker.close() reads signal.SIGUSR1 when handle_signals=False (below), which
+        # Windows's signal module doesn't define (RP-57); any real Signals member does, since
+        # arq only uses it to name the shutdown log line and has no outstanding tasks to cancel
+        # in burst mode.
+        monkeypatch.setattr(signal, "SIGUSR1", signal.SIGTERM, raising=False)
     settings = worker_settings_for_tests(database_url, redis_url, pipeline_version="v1")
     queue = f"test-worker-{uuid.uuid4().hex}"
     report = await new_report(sessions, user)

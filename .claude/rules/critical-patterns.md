@@ -8,6 +8,15 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
 
 ## Patterns
 
+- **Vendor code assumes Unix signals unconditionally** (near-miss, RP-57) — arq's own
+  `Worker.close()` always reads `signal.SIGUSR1` when a test passes `handle_signals=False`, and
+  Windows's `signal` module has no `SIGUSR1` (upstream unfixed as of arq 0.26.3/main, no
+  platform guard in its source) → the test that needs `handle_signals=False` monkeypatches
+  `signal.SIGUSR1` to an existing `Signals` member (e.g. `signal.SIGTERM`) for the duration of
+  the test on `win32`; arq only uses the value to name its shutdown log line, so any real signal
+  works. Same family as RP-55's native-Windows dev gaps: check a vendor library's source for a
+  platform guard before assuming "Windows isn't supported" means "it crashes everywhere else
+  too."
 - **Text-matched citation markers** (near-miss, RP-28 review) — the report view turned every
   literal `[n]` into a clickable citation to `Sn`, so a footnote copied from a web page, an
   escaped `\[n\]`, or a markdown reference definition (`[1]: https://…`) could link a sentence to a
