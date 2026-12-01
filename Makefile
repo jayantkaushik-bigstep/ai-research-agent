@@ -1,4 +1,5 @@
 BACKEND := backend
+WEB := web
 UV := uv run --project $(BACKEND)
 COMPOSE := docker compose -f deploy/docker-compose.yml
 
@@ -8,14 +9,15 @@ TEST_DB_CONTAINER := researchpilot-test-db
 TEST_DB_PORT ?= 55433
 TEST_DATABASE_URL ?= postgresql+psycopg://researchpilot:researchpilot@127.0.0.1:$(TEST_DB_PORT)/researchpilot_test
 
-.PHONY: help install up down migrate dev-api dev-worker lint format test check test-db test-db-down
+.PHONY: help install up down migrate dev-api dev-worker dev-web lint format test check test-db test-db-down
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-12s %s\n", $$1, $$2}'
 
-install: ## Install backend dependencies and the git pre-commit hooks
+install: ## Install backend + web dependencies and the git pre-commit hooks
 	cd $(BACKEND) && uv sync
 	$(UV) pre-commit install
+	cd $(WEB) && npm ci
 
 up: ## Start local Postgres + Redis and wait until both are healthy
 	$(COMPOSE) up -d --wait
@@ -48,6 +50,9 @@ dev-api: ## Run the API with auto-reload on :8000 (needs `make up`)
 
 dev-worker: ## Run the arq worker (needs `make up`; restart it to pick up code changes)
 	cd $(BACKEND) && uv run arq app.worker.main.WorkerSettings
+
+dev-web: ## Run the Vite dev server on :5173, proxying /api to the API (needs `make install`)
+	cd $(WEB) && npm run dev
 
 lint: ## Ruff lint + format check, and import boundary contracts
 	cd $(BACKEND) && uv run ruff check . && uv run ruff format --check . && uv run lint-imports
