@@ -185,6 +185,10 @@ START
   → dispatch        Send("section_worker", s) for each target section
         section_worker (subgraph, runs in parallel):
           gen_queries → search → read(select passages) → write → verify(v2 only)
+          read with no usable source → broaden → search → read   (once; still none → END,
+                                       status=insufficient_sources)
+          broaden: no LLM; up to 3 wider queries from topic/title/first subtopic, not already
+          searched; every URL already tried is excluded. Routes on this attempt's evidence.
   → assemble        stable source labels S1..Sn, reference list, persist, re-ingest changed sections
   → human_feedback  ⏸ interrupt({"report"})        status=awaiting_feedback
   → route_feedback  (LLM classifier or explicit section_id from UI)

@@ -138,6 +138,16 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
   asks for; when a model-facing feature "never finds anything", log or capture one raw model
   output (locally, never in shared logs) before blaming retrieval.
 
+- **A retry loop routed on state an earlier attempt left behind** (near-miss, section source
+  retry) — the section worker's new retry (read finds nothing → broaden → search → read) would
+  naturally route on the section's draft status, but the failed first read writes an
+  `insufficient_sources` draft into the merge-by-key `sections`, and a successful second read
+  returns no `sections` key, so the stale status survives and a status check ends the section
+  unwritten even though the retry found evidence → route a loop on the current attempt's own
+  output (here `evidence`, which read returns on every attempt, `[]` when empty), never on a
+  reducer-merged key an earlier attempt may have set; test the "first attempt fails, retry
+  succeeds" case and check it fails when routing on the stale status.
+
 ## Watch-list
 
 Risks for this project that haven't bitten yet:

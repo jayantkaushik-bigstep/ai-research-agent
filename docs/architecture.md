@@ -36,13 +36,16 @@ graph TD;
 	section_worker\3a__end__ --> assemble;
 	subgraph section_worker
 	section_worker\3agen_queries(gen_queries)
+	section_worker\3abroaden(broaden)
 	section_worker\3asearch(search)
 	section_worker\3aread(read)
 	section_worker\3awrite(write)
 	section_worker\3averify(verify)
 	section_worker\3a__end__(<p>__end__</p>)
+	section_worker\3abroaden --> section_worker\3asearch;
 	section_worker\3agen_queries --> section_worker\3asearch;
 	section_worker\3aread -.-> section_worker\3a__end__;
+	section_worker\3aread -.-> section_worker\3abroaden;
 	section_worker\3aread -.-> section_worker\3awrite;
 	section_worker\3asearch --> section_worker\3aread;
 	section_worker\3awrite --> section_worker\3averify;

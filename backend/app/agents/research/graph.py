@@ -5,7 +5,8 @@ START → plan_outline → human_outline (pause) → dispatch (Send per section)
       → assemble → human_feedback (pause) → route_feedback
       → done: END · unclear: ask again · remove: assemble · edit / replace sources / add: re-run
         only the target sections
-section_worker: gen_queries → search → read → write → verify   (read with no usable source → END)
+section_worker: gen_queries → search → read → write → verify
+                read with no usable source → broaden → search (once); still none → END
 ```
 
 - **Pauses.** `human_outline` and `human_feedback` call `interrupt()`. With a checkpointer the run
@@ -16,6 +17,13 @@ section_worker: gen_queries → search → read → write → verify   (read wit
 - **Section workers** run in parallel, one `Send` per target section. Each writes only its own key
   of `sections` and `sources` (merge-by-key reducers), so parallel workers never overwrite each
   other (critical-patterns: parallel `Send` branches).
+- **One broader retry.** When read finds no usable source (every page failed, was blocked or too
+  short, or nothing was found), `broaden` swaps in up to three wider queries built from the
+  topic, title and first subtopic (no LLM call), leaves out every URL already tried, and searches
+  once more. A second empty read leaves the section `insufficient_sources`. The route looks at
+  this attempt's `evidence`, not at the draft status: the first attempt's insufficient draft
+  stays in the merge-by-key `sections` until `write` replaces it. Only pages read fetched and
+  kept become evidence (Contract 1); `topic` and `broadened` stay inside the worker.
 - **Edited outline.** Sections removed in the editor leave the state; added ones get an id and,
   when they have no queries, `gen_queries` derives them from the title and subtopics.
 - **Feedback.** `route_feedback` (RP-16) turns the request into a `FeedbackAction`. `done` ends
@@ -67,7 +75,6 @@ from app.agents.research.state import (
     checkpoint_serde,
     merge_by_key,
 )
-from app.db.models import SectionStatus
 
 MAX_DERIVED_QUERIES = 3
 
@@ -77,6 +84,7 @@ MAX_DERIVED_QUERIES = 3
 
 class SectionState(TypedDict):
     report_id: NotRequired[str]
+    topic: NotRequired[str]  # the report topic, for broadened queries
     section: OutlineSection
     previous: NotRequired[SectionDraft]
     instructions: NotRequired[str]
@@ -85,6 +93,7 @@ class SectionState(TypedDict):
     exclude_domains: NotRequired[list[str]]
     candidates: NotRequired[list[Candidate]]
     evidence: NotRequired[list[Evidence]]
+    broadened: NotRequired[bool]  # the one broader retry has been used
     sections: NotRequired[Annotated[dict[str, SectionDraft], merge_by_key]]
     sources: NotRequired[Annotated[dict[str, SourceRecord], merge_by_key]]
 
@@ -107,12 +116,43 @@ def gen_queries(state: SectionState) -> dict[str, OutlineSection]:
     return {"section": section.model_copy(update={"queries": unique[:MAX_DERIVED_QUERIES]})}
 
 
-def _has_evidence(state: SectionState) -> str:
-    # read marks a section with no usable source `insufficient_sources`; it is never written.
-    draft = state.get("sections", {}).get(state["section"].id)
-    if draft is not None and draft.status == SectionStatus.insufficient_sources:
-        return END
-    return "write"
+def broader_queries(topic: str, section: OutlineSection, used: list[str]) -> list[str]:
+    """Up to `MAX_DERIVED_QUERIES` wider queries for a retry, none of them already searched."""
+    first = section.subtopics[0] if section.subtopics else ""
+    queries = [f"{topic} {section.title}", section.title, f"{topic} {section.title} {first}"]
+    seen = {" ".join(q.split()).casefold() for q in used}
+    fresh: list[str] = []
+    for query in (" ".join(q.split()) for q in queries):
+        if query and query.casefold() not in seen:
+            seen.add(query.casefold())
+            fresh.append(query)
+    return fresh[:MAX_DERIVED_QUERIES]
+
+
+def broaden(state: SectionState) -> dict[str, Any]:
+    """Set up the one retry after a read with no usable source (no LLM call): wider queries,
+    and every URL already tried left out of the search."""
+    section = state["section"]
+    queries = broader_queries(state.get("topic", ""), section, section.queries)
+    tried = [c.url for c in state.get("candidates", [])]
+    exclude = list(dict.fromkeys([*state.get("exclude_urls", []), *tried]))
+    return {
+        "section": section.model_copy(update={"queries": queries}),
+        "exclude_urls": exclude,
+        "broadened": True,
+    }
+
+
+def _after_read(state: SectionState) -> str:
+    # Route on this attempt's evidence, never on the draft status: an earlier attempt's
+    # insufficient draft stays in `sections` (merge-by-key) until write replaces it.
+    if state.get("evidence"):
+        return "write"
+    if not state.get("broadened") and broader_queries(
+        state.get("topic", ""), state["section"], state["section"].queries
+    ):
+        return "broaden"
+    return END
 
 
 async def _verify(state: SectionState) -> dict[str, dict[str, SectionDraft]]:
@@ -123,6 +163,7 @@ async def _verify(state: SectionState) -> dict[str, dict[str, SectionDraft]]:
 def build_section_graph() -> CompiledStateGraph:
     graph = StateGraph(SectionState, output_schema=SectionOutput)
     graph.add_node("gen_queries", gen_queries)
+    graph.add_node("broaden", broaden)
     graph.add_node("search", search_section)
     graph.add_node("read", read_section)
     graph.add_node("write", write_section)
@@ -130,7 +171,8 @@ def build_section_graph() -> CompiledStateGraph:
     graph.add_edge(START, "gen_queries")
     graph.add_edge("gen_queries", "search")
     graph.add_edge("search", "read")
-    graph.add_conditional_edges("read", _has_evidence, ["write", END])
+    graph.add_conditional_edges("read", _after_read, ["write", "broaden", END])
+    graph.add_edge("broaden", "search")
     graph.add_edge("write", "verify")
     graph.add_edge("verify", END)
     return graph.compile()
@@ -166,7 +208,13 @@ def human_feedback(state: ResearchState) -> dict[str, FeedbackRequest]:
 
 def _worker_input(state: ResearchState, section: OutlineSection, **extra: Any) -> Send:
     return Send(
-        "section_worker", {"report_id": state.get("report_id", ""), "section": section, **extra}
+        "section_worker",
+        {
+            "report_id": state.get("report_id", ""),
+            "topic": state.get("topic", ""),
+            "section": section,
+            **extra,
+        },
     )
 
 
