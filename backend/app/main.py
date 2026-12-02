@@ -7,6 +7,8 @@
   research graph's serializer (the reports API reads paused reports' outline and question).
   The chat graph (RP-42 runs it inline) gets its own saver on the same connection pool, with the
   chat graph's serializer.
+- Lifespan first configures LangSmith tracing (on only with a key), as the worker does, so
+  the inline chat graph's runs are traced too (RP-67).
 - `/api/health` is liveness only; `/api/ready` pings Postgres and Redis and returns 503 when
   either is down.
 - Every request gets an id (a valid incoming `X-Request-ID`, or a new one). It is echoed in the
@@ -48,6 +50,7 @@ from app.config import Settings, get_settings
 from app.db.session import open_checkpointer
 from app.events.bus import EventBus
 from app.logs import configure_logging, request_id_var
+from app.observability import configure_tracing
 from app.quota import QuotaExceeded, ReportNotFound
 from app.schemas.system import ErrorBody, Health, QuotaErrorBody, Readiness
 from app.worker.queue import ArqJobQueue
@@ -195,6 +198,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         cfg = settings or get_settings()
+        # Before any graph is built or run: chat turns run inline here and are traced (RP-67).
+        configure_tracing(cfg)
         engine = create_async_engine(cfg.database_url, pool_pre_ping=True)
         redis = aioredis.Redis.from_url(
             cfg.redis_url,
