@@ -26,6 +26,8 @@ model's raw tokens: those carry `[C#]` markers, may be `NOT_IN_REPORT`, or may f
   `NOT_IN_REPORT`. Passages and the question are delimited untrusted data.
 - **map_citations:** each valid `[C#]` becomes the source labels of that passage (`[S3]`) and a
   citation (section + label + URL); unknown ids, and passages that cite no source, are stripped.
+  Markers are parsed in every form the real model writes, not just the prompted `[C1]`:
+  fullwidth `【C1】`, spaces inside (`[ C1 ]`) and several ids in one bracket (`[C1, C2]`).
   An answer that is `NOT_IN_REPORT`, or that keeps no valid citation, becomes the not-found
   answer: an uncited claim is never shown (CLAUDE.md Contract 1).
 - **remember / memory:** the question and the shown answer are appended to `messages` on the
@@ -63,9 +65,12 @@ HISTORY_MESSAGES = 6  # the last 6 turns (messages) condense a follow-up questio
 MAX_STORED_MESSAGES = 20  # memory kept per chat session
 NOT_FOUND_TEXT = "This isn't covered in the report."
 
-# A run of adjacent `[C#]` markers (and the space before it), and one marker's number.
-_CITATION_RUN = re.compile(r"(?:\s*\[C\d+\])+")
-_CITATION_ID = re.compile(r"\[C(\d+)\]")
+# A run of adjacent citation markers (and the space before it), and the numbers inside one run.
+# The prompt asks for `[C1]`, but the real answer model also writes `【C1】` (fullwidth brackets),
+# `[ C1 ]` and `[C1, C2]`; all of them are accepted. `_CITATION_ID` only ever runs on a matched
+# run, so a `C3` in the prose itself is never read as a citation.
+_CITATION_RUN = re.compile(r"(?:\s*[\[【]\s*C\d+(?:\s*,\s*C\d+)*\s*[\]】])+")
+_CITATION_ID = re.compile(r"C(\d+)")
 
 
 class Passage(BaseModel):
@@ -141,7 +146,8 @@ def map_citations(draft: str, passages: list[Passage]) -> ChatAnswer:
     citations: dict[tuple[str, str], Citation] = {}
 
     def replace(group: re.Match[str]) -> str:
-        """One run of adjacent markers (`[C1][C3]`) → its unique source labels (`[S1][S4]`)."""
+        """One run of adjacent markers (`[C1][C3]`, `【C1】`, `[C1, C3]`) → its unique source
+        labels (`[S1][S4]`)."""
         labels: list[str] = []
         for number in _CITATION_ID.findall(group.group(0)):
             passage = by_id.get(f"C{number}")
