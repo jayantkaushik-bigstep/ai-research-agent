@@ -128,6 +128,15 @@ in review, a debug session runs longer than ~2 hours, or the same mistake is mad
   looked fine) → after fixing a hard failure, re-run the original repro end-to-end rather than
   stopping at "the first error is gone"; a slow dependency a prior bug was hiding can look like a
   clean fix until something downstream times out.
+- **LLM-output parser tested only against fakes in its own format** (bug, chat citations) — the
+  chat graph's `map_citations` matched only ASCII `[C1]`, and every test's fake answer was written
+  as `[C1]`, so the suite stayed green while the real answer model (gpt-oss on Groq) wrote
+  `【C1】`, `[ C2 ][ C3 ]` and `[C1, C2]`; nothing matched, no citation survived, and Contract 1
+  turned every real answer into "This isn't covered in the report." → a parser of model output
+  accepts the variants real models produce (fullwidth brackets, inner spaces, comma lists), and
+  its test fixtures include strings copied from real model runs, not only the format the prompt
+  asks for; when a model-facing feature "never finds anything", log or capture one raw model
+  output (locally, never in shared logs) before blaming retrieval.
 
 ## Watch-list
 
