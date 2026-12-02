@@ -18,7 +18,7 @@ Per topic, in order, sequentially (free-tier rate limits):
    finish (see `backend_pipeline`), and keep its `ReportSnapshot` and the edit check.
 2. `ingest`: put the report into its knowledge base.
 3. `chat`: ask each of the topic's chat questions, each in a fresh conversation (empty history),
-   keeping each `ChatTurnSnapshot`. Recorded as skipped while there's no chat graph (RP-41).
+   keeping each `ChatTurnSnapshot` (`backend_pipeline` runs the chat graph, RP-66).
 4. `scores`: run `report_evaluators` on the report and `chat_evaluators` on each turn, locally.
    A judge failure is stored as `score: None`, never as a pass.
 

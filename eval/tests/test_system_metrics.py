@@ -359,10 +359,16 @@ def test_collect_fetches_and_computes(raw_runs):
     assert asyncio.run(runner()).to_dict() == expected
 
 
-def test_shipped_config_loads_without_invented_prices():
+def test_shipped_config_prices_the_app_models():
     config = load_config()
     assert set(config.call_kinds) == set(system_metrics.CALL_KINDS)
-    assert config.prices == {}  # the team fills these from each provider's pricing page
+    # Filled from each provider's pricing page (dates in the .toml); an unpublished price
+    # (the strong Gemini fallback) stays out, so its calls make the cost partial.
+    assert set(config.prices) == {
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "gemini-3.5-flash-lite",
+    }
 
 
 @pytest.mark.parametrize(

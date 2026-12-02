@@ -8,7 +8,18 @@
 #
 # Example shape (not a real price):
 #   "provider-model-name" = { input_per_mtok = 0.0, output_per_mtok = 0.0 }
+# Cached-input discounts are ignored, so cost is an upper bound.
 [prices]
+# Groq on-demand prices, read 2026-12-02 from https://console.groq.com/docs/model/openai/gpt-oss-120b
+# and https://console.groq.com/docs/model/openai/gpt-oss-20b (the free tier bills nothing; these
+# estimate what the run would cost on a paid plan).
+"openai/gpt-oss-120b" = { input_per_mtok = 0.33, output_per_mtok = 0.71 }
+"openai/gpt-oss-20b" = { input_per_mtok = 0.17, output_per_mtok = 0.36 }
+# Gemini fallback (fast), standard paid price read 2026-12-02 from
+# https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite. No published price was
+# found for the strong fallback (gemini-3.8-flash), so it stays unpriced: a run that falls back
+# to it reports its cost as partial.
+"gemini-3.5-flash-lite" = { input_per_mtok = 0.30, output_per_mtok = 2.50 }
 
 # How runs inside a traced report are counted as LLM / search / fetch calls. A run counts as
 # a kind when its run_type is listed (any case) or its name is listed (exact, case-sensitive;

@@ -19,10 +19,11 @@ The feedback resume value follows whichever contract the installed backend has: 
 RP-16's `FeedbackRequest` (`{"message", "section_id"}`) once it merges; both target the section
 explicitly, so neither calls the feedback classifier.
 
-Chat (RP-41) doesn't exist yet: `BackendPipeline.chat` is None and the runner records the chat
-step as skipped. Once the chat graph merges, write `_chat_turn` (run one turn, map its state to a
-`ChatTurnSnapshot`: `refused` from the graph's not-found state, never from the reply text) and
-set `chat = _chat_turn`.
+5. `chat` asks one question in a fresh conversation: the chat graph runs without a
+   checkpointer (empty history), and its final state becomes a `ChatTurnSnapshot`
+   (`turn_snapshot`): `refused` comes from the answer's `not_found` flag, never from the reply
+   text; `contexts` are the graph's retrieved passages, or, when the score gate refused (no
+   passages), the same top-k retrieved again without the gate, so retrieval is still graded.
 
 Quotas are not applied (the runner calls the graph directly, not the API).
 """
@@ -130,6 +131,48 @@ def _kind(pause: dict[str, Any] | None) -> str:
     return "the end of the run" if pause is None else repr(pause.get("type"))
 
 
+def turn_snapshot(
+    question: str, answer: dict[str, Any], chunks: list[dict[str, Any]]
+) -> ChatTurnSnapshot:
+    """The `ChatTurnSnapshot` evaluators grade, from one chat turn.
+
+    `answer` is the graph's `ChatAnswer` as JSON (`content`, `citations`, `not_found`); `chunks`
+    are the retrieved chunks in rank order (`content`, `section_id`, `section_title`, `score`).
+    The graph cites per (section, source label); the snapshot has one citation per section with
+    its labels in first-cited order.
+    """
+    by_section: dict[str, dict[str, Any]] = {}
+    for c in answer["citations"]:
+        cited = by_section.setdefault(
+            c["section_id"],
+            {"section_id": c["section_id"], "section_title": c["section_title"], "labels": []},
+        )
+        if c["source_label"] not in cited["labels"]:
+            cited["labels"].append(c["source_label"])
+    return ChatTurnSnapshot(
+        question=question,
+        answer=answer["content"],
+        refused=answer["not_found"],
+        contexts=[
+            {
+                "text": c["content"],
+                "section_id": c["section_id"],
+                "section_title": c["section_title"] or c["section_id"],
+                "score": c["score"],
+            }
+            for c in chunks
+        ],
+        citations=[
+            {
+                "section_id": c["section_id"],
+                "section_title": c["section_title"],
+                "source_labels": c["labels"],
+            }
+            for c in by_section.values()
+        ],
+    )
+
+
 def snapshot_from_state(
     topic: Topic,
     report: dict[str, Any],
@@ -206,20 +249,24 @@ def app_model_env(settings: Any) -> dict[str, str]:
 class BackendPipeline:
     """The runner's pipeline on the real backend. Open with `BackendPipeline.open(settings)`."""
 
-    chat: ChatFn | None = None
-    chat_skip_reason = "chat graph not available (RP-41 not merged)"
+    chat_skip_reason = ""  # never skipped: `chat` is always set
 
-    def __init__(self, settings: Any, graph: Any, sessionmaker: Any, *, routed: bool) -> None:
+    def __init__(
+        self, settings: Any, graph: Any, chat_graph: Any, sessionmaker: Any, *, routed: bool
+    ) -> None:
         self.settings = settings
         self.graph = graph
+        self.chat_graph = chat_graph
         self.sessionmaker = sessionmaker
         self.routed = routed
+        self.chat: ChatFn | None = self._chat_turn
         self.tracing = settings.langsmith_api_key is not None
         self.langsmith_project = settings.langsmith_project
 
     @classmethod
     @asynccontextmanager
     async def open(cls, settings: Any) -> AsyncIterator["BackendPipeline"]:
+        from app.agents.chat.graph import build_chat_graph
         from app.agents.research import state as research_state
         from app.agents.research.graph import build_graph, postgres_checkpointer
         from app.db.session import get_engine, get_sessionmaker
@@ -227,7 +274,13 @@ class BackendPipeline:
         async with postgres_checkpointer(settings.database_url) as saver:
             routed = hasattr(research_state, "FeedbackRequest")  # RP-16's resume contract
             try:
-                yield cls(settings, build_graph(saver), get_sessionmaker(), routed=routed)
+                yield cls(
+                    settings,
+                    build_graph(saver),
+                    build_chat_graph(),  # no checkpointer: every question starts a fresh chat
+                    get_sessionmaker(),
+                    routed=routed,
+                )
             finally:
                 await get_engine().dispose()
 
@@ -275,6 +328,59 @@ class BackendPipeline:
 
         async with self.sessionmaker() as session, session.begin():
             return await ingest_report(session, uuid.UUID(report_id))
+
+    async def _chat_turn(
+        self, report_id: str, question: str, history: list[dict[str, Any]]
+    ) -> ChatTurnSnapshot:
+        """Ask one question about an ingested report, as the chat API would (minus quotas)."""
+        from app.kb.retriever import retrieve
+        from app.observability import run_config
+        from app.providers.embeddings import get_embedder
+
+        if history:
+            raise ValueError("eval questions are asked in a fresh conversation")
+        rid = uuid.UUID(report_id)
+        embedder = get_embedder(self.settings)
+        config = run_config(
+            rid,
+            EVAL_USER_ID,
+            self.settings.pipeline_version,
+            run_name="chat",
+            settings=self.settings,
+        )
+        config["configurable"] = {
+            "sessionmaker": self.sessionmaker,
+            "embedder": embedder,
+            "settings": self.settings,
+        }
+        state = await self.chat_graph.ainvoke(
+            {"user_id": str(EVAL_USER_ID), "report_id": report_id, "question": question}, config
+        )
+        chunks = [
+            {
+                "content": p.content,
+                "section_id": p.section_id,
+                "section_title": p.section_title,
+                "score": p.score,
+            }
+            for p in state.get("passages", [])
+        ]
+        if not chunks:  # the score gate refused: grade what retrieval found without it
+            ungated = self.settings.model_copy(update={"chat_min_score": None})
+            async with self.sessionmaker() as session:
+                found = await retrieve(
+                    session, EVAL_USER_ID, rid, question, embedder=embedder, settings=ungated
+                )
+            chunks = [
+                {
+                    "content": c.content,
+                    "section_id": str(c.section_id),
+                    "section_title": c.section_title,
+                    "score": c.score,
+                }
+                for c in found
+            ]
+        return turn_snapshot(question, state["answer"].model_dump(mode="json"), chunks)
 
     async def _new_report(self, topic: Topic) -> uuid.UUID:
         from app.db.models import Report, User

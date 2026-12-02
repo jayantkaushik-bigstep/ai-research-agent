@@ -6,7 +6,9 @@ check flags a changed other section, a removed section and a relabelled source; 
 approves the planned outline unchanged, edits one section, then finishes, and skips the edit
 with a reason when nothing was drafted; an unexpected pause or a clarification question fails
 the topic; the snapshot cites evidence by stored label, drops a sentence left uncited and leaves
-uncited sources out.
+uncited sources out; a chat turn maps to one citation per section with its labels in order, a
+refused turn keeps its contexts (so retrieval is graded) with no citations, and a chunk without
+a section title falls back to its section id.
 """
 
 import asyncio
@@ -22,6 +24,7 @@ from backend_pipeline import (
     feedback_resume,
     pick_edit_target,
     snapshot_from_state,
+    turn_snapshot,
 )
 from dataset_schema import load
 
@@ -205,3 +208,48 @@ def test_snapshot_cites_evidence_by_stored_label() -> None:
     ]
     assert snap.sections[0].claims == [] and snap.sections[2].claims == []  # no draft state
     assert [s.label for s in snap.sources] == ["S1", "S2"]  # the uncited source is left out
+
+
+def chunk(section_id: str, score: float, title: str | None = None) -> dict[str, Any]:
+    return {
+        "content": f"Passage from {section_id}.",
+        "section_id": section_id,
+        "section_title": f"Section {section_id}" if title is None else title,
+        "score": score,
+    }
+
+
+def citation(section_id: str, label: str) -> dict[str, Any]:
+    return {
+        "section_id": section_id,
+        "section_title": f"Section {section_id}",
+        "source_label": label,
+        "source_url": f"https://example.test/{label}",
+    }
+
+
+def test_turn_snapshot_groups_citations_by_section() -> None:
+    answer = {
+        "content": "Cells use a solid electrolyte [S2][S1]. They charge faster [S2].",
+        "not_found": False,
+        "citations": [citation("a", "S2"), citation("b", "S3"), citation("a", "S1")],
+    }
+    turn = turn_snapshot("Q?", answer, [chunk("a", 0.8), chunk("b", 0.7), chunk("c", 0.6)])
+
+    assert turn.refused is False
+    assert turn.answer == answer["content"]
+    assert [(c.section_id, c.source_labels) for c in turn.citations] == [
+        ("a", ["S2", "S1"]),
+        ("b", ["S3"]),
+    ]
+    assert [(c.section_id, c.score) for c in turn.contexts] == [("a", 0.8), ("b", 0.7), ("c", 0.6)]
+    assert turn.contexts[0].text == "Passage from a."
+
+
+def test_refused_turn_keeps_contexts_and_titles_fall_back_to_the_section_id() -> None:
+    answer = {"content": "This isn't covered in the report.", "not_found": True, "citations": []}
+    turn = turn_snapshot("Q?", answer, [chunk("a", 0.4, title="")])
+
+    assert turn.refused is True
+    assert turn.citations == []
+    assert [(c.section_id, c.section_title) for c in turn.contexts] == [("a", "a")]
