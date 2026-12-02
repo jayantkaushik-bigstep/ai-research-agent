@@ -2,7 +2,8 @@
 
 Cases: a fresh run takes every topic through report, ingest, chat and scores in topic order and
 writes the results file; a rerun skips topics already done (the ticket's test); a failed step
-is recorded on its topic, the next topics still run, and the rerun resumes at that step; chat
+is recorded on its topic, the next topics still run, and the rerun resumes at that step; with
+`rescore`, only done topics with a failed judge call are scored again, with no pipeline call; chat
 turns are asked with an empty history, scored, and resume at the first unasked question; a
 missing chat graph is recorded as skipped; a judge failure is stored as `score: None`, never a
 pass; a results file for another dataset version is refused; experiments and system metrics are
@@ -106,12 +107,21 @@ def failing_judge(system: str, user: str, schema: type) -> Any:
     raise TimeoutError("judge unavailable")
 
 
-def run(pipeline: FakePipeline, path: Path, n: int) -> Results:
+def run(
+    pipeline: FakePipeline, path: Path, n: int, *, judge: Any = failing_judge, rescore=False
+) -> Results:
     results = Results.open(path, "v1", TOPICS.version)
     topics = TOPICS.topics[:n]
     asyncio.run(
         run_topics(
-            pipeline, results, topics, QUESTIONS, TOPICS, failing_judge, log=pipeline.log.append
+            pipeline,
+            results,
+            topics,
+            QUESTIONS,
+            TOPICS,
+            judge,
+            rescore=rescore,
+            log=pipeline.log.append,
         )
     )
     return results
@@ -177,6 +187,32 @@ def test_resume_skips_topics_already_done(tmp_path: Path) -> None:
     assert after["topics"][first] == before["topics"][first]
     assert after["run_tag"] == before["run_tag"]  # the resumed run keeps its tag
     assert after["topics"][second]["done"] is True
+
+
+def test_rescore_scores_again_only_topics_with_a_failed_judge_call(tmp_path: Path) -> None:
+    path = tmp_path / "v1.json"
+    run(FakePipeline(), path, 2)
+    first, second = (t.id for t in TOPICS.topics[:2])
+    data = on_disk(path)
+    for r in data["topics"][second]["scores"]["report"]:  # as if its judge calls had passed
+        r["score"], r["comment"] = r["score"] if r["score"] is not None else 1.0, "ok"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    judged: list[str] = []
+
+    def counting_judge(system: str, user: str, schema: type) -> Any:
+        judged.append(schema.__name__)
+        raise TimeoutError("judge unavailable")
+
+    pipeline = FakePipeline()
+    run(pipeline, path, 2, judge=counting_judge, rescore=True)
+
+    assert pipeline.calls == []  # nothing regenerated, re-ingested or re-asked
+    assert pipeline.log == [f"{first}: rescoring", f"{first}: done", f"{second}: done, skipped"]
+    assert judged  # the first topic's judged metrics were asked again
+    after = on_disk(path)
+    assert after["topics"][second] == data["topics"][second]
+    assert after["topics"][first]["report"] == data["topics"][first]["report"]
 
 
 def test_failed_step_is_recorded_and_resumed_at_that_step(tmp_path: Path) -> None:
