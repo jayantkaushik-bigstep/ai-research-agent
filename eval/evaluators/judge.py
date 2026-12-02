@@ -7,7 +7,10 @@ share nothing with the app's prompts, and the model comes from eval-only setting
   `FALLBACK_MODEL_STRONG`, the models that write and verify reports and answer chat questions.
 - `EVAL_JUDGE_API_KEY`: the key for that provider (its own quota, apart from the app's).
 `judge_from_env()` reads these from the process environment (they sit under "Evaluation" in the
-root .env.example) and raises `JudgeConfigError` when they are missing. A judge is any callable
+root .env.example) and raises `JudgeConfigError` when they are missing. A Groq judge answers in
+JSON mode with the answer's JSON Schema in the system prompt (`with_json_schema`): tool calling
+broke on Groq's non-OpenAI models, which call the answer tool by a made-up name, and their
+`json_schema` mode isn't strict. Both providers retry rate limits and 5xx (`max_retries`). A judge is any callable
 `(system, user, schema) -> schema instance`, so tests inject a fake.
 
 Graded text is untrusted (written from web pages): callers put it into prompts with `escape()`
@@ -19,9 +22,10 @@ https://docs.langchain.com/langsmith/code-evaluator-sdk.
 """
 
 import html
+import json
 import os
 from collections.abc import Mapping
-from typing import Any, Protocol
+from typing import Protocol
 
 from pydantic import BaseModel
 
@@ -39,6 +43,10 @@ class JudgeError(Exception):
 
 
 _PROVIDERS = ("groq", "gemini")
+_MAX_RETRIES = 6  # free tiers rate-limit per minute; the SDKs back off between attempts
+# Groq refuses a request whose output allowance exceeds the model's output tokens per minute
+# (1K on the free tier for some models), and reserves a large default when none is given.
+_GROQ_MAX_TOKENS = 800
 
 
 def judge_from_env(env: Mapping[str, str] = os.environ) -> Judge:
@@ -59,16 +67,38 @@ def judge_from_env(env: Mapping[str, str] = os.environ) -> Judge:
     if provider == "groq":
         from langchain_groq import ChatGroq
 
-        llm: Any = ChatGroq(model=model, api_key=api_key, temperature=0)
-    else:
-        from langchain_google_genai import ChatGoogleGenerativeAI
+        groq = ChatGroq(
+            model=model,
+            api_key=api_key,
+            temperature=0,
+            max_retries=_MAX_RETRIES,
+            max_tokens=_GROQ_MAX_TOKENS,
+        )
 
-        llm = ChatGoogleGenerativeAI(model=model, api_key=api_key, temperature=0)
+        def groq_judge[T: BaseModel](system: str, user: str, schema: type[T]) -> T:
+            structured = groq.with_structured_output(schema, method="json_mode")
+            return structured.invoke(
+                [("system", with_json_schema(system, schema)), ("human", user)]
+            )
 
-    def judge[T: BaseModel](system: str, user: str, schema: type[T]) -> T:
-        return llm.with_structured_output(schema).invoke([("system", system), ("human", user)])
+        return groq_judge
 
-    return judge
+    from langchain_google_genai import ChatGoogleGenerativeAI
+
+    gemini = ChatGoogleGenerativeAI(
+        model=model, api_key=api_key, temperature=0, max_retries=_MAX_RETRIES
+    )
+
+    def gemini_judge[T: BaseModel](system: str, user: str, schema: type[T]) -> T:
+        return gemini.with_structured_output(schema).invoke([("system", system), ("human", user)])
+
+    return gemini_judge
+
+
+def with_json_schema(system: str, schema: type[BaseModel]) -> str:
+    """The system prompt for JSON mode: the answer's shape has to be spelled out."""
+    shape = json.dumps(schema.model_json_schema())
+    return f"{system}\n\nReply with only a JSON object that matches this JSON Schema:\n{shape}"
 
 
 def ask[T: BaseModel](judge: Judge, system: str, user: str, schema: type[T]) -> T:

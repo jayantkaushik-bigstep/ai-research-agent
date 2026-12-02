@@ -18,7 +18,7 @@ Per topic, in order, sequentially (free-tier rate limits):
    finish (see `backend_pipeline`), and keep its `ReportSnapshot` and the edit check.
 2. `ingest`: put the report into its knowledge base.
 3. `chat`: ask each of the topic's chat questions, each in a fresh conversation (empty history),
-   keeping each `ChatTurnSnapshot`. Recorded as skipped while there's no chat graph (RP-41).
+   keeping each `ChatTurnSnapshot` (`backend_pipeline` runs the chat graph, RP-66).
 4. `scores`: run `report_evaluators` on the report and `chat_evaluators` on each turn, locally.
    A judge failure is stored as `score: None`, never as a pass.
 
@@ -28,7 +28,9 @@ first missing step: an interrupted `report` step is redone from scratch (a new r
 half-run one is abandoned), `ingest` is redone (it replaces the report's chunks), chat resumes
 at the first unasked question, and scoring is redone. A step that fails records its error on
 the topic and the run moves to the next topic, so a rerun retries it. A results file from a
-different dataset version is refused (scores wouldn't be comparable).
+different dataset version is refused (scores wouldn't be comparable). `--rescore` also re-runs
+scoring (only) for done topics with a failed judge call, e.g. after a judge's daily quota reset,
+without regenerating anything.
 
 When LangSmith tracing is configured and every selected topic is done, the stored outputs and
 scores are published as one LangSmith experiment per dataset (`researchpilot-topics-v<N>`,
@@ -149,16 +151,23 @@ async def run_topics(
     topic_set: TopicSet,
     judge: Judge,
     *,
+    rescore: bool = False,
     log: Callable[[str], None] = print,
     clock: Callable[[], float] = time.monotonic,
 ) -> None:
-    """Run every topic not yet done, step by step, saving after each step."""
+    """Run every topic not yet done, step by step, saving after each step. With `rescore`, a
+    done topic with a failed judge call is scored again (nothing else is re-run)."""
     report_evals = report_evaluators(judge)
     chat_evals = chat_evaluators(judge, topic_set)
     for topic in topics:
         entry = results.topic(topic.id)
         if entry.get("done"):
-            log(f"{topic.id}: done, skipped")
+            if rescore and judge_failed(entry["scores"]):
+                log(f"{topic.id}: rescoring")
+                _score_topic(results, entry, topic, questions, report_evals, chat_evals)
+                log(f"{topic.id}: done")
+            else:
+                log(f"{topic.id}: done, skipped")
             continue
         try:
             await _run_topic(
@@ -212,6 +221,25 @@ async def _run_topic(
             results.save()
 
     log(f"{topic.id}: scoring")
+    _score_topic(results, entry, topic, questions, report_evals, chat_evals)
+    log(f"{topic.id}: done")
+
+
+def judge_failed(scores: dict[str, Any]) -> bool:
+    """Whether any stored score is a failed judge call (`None` with "judge failed")."""
+    results = [*scores["report"], *(r for turn in scores["chat"].values() for r in turn)]
+    return any(r["score"] is None and "judge failed" in (r["comment"] or "") for r in results)
+
+
+def _score_topic(
+    results: Results,
+    entry: dict[str, Any],
+    topic: Topic,
+    questions: ChatQuestionSet,
+    report_evals: list[Callable[..., Any]],
+    chat_evals: list[Callable[..., Any]],
+) -> None:
+    topic_questions = [q for q in questions.questions if q.topic_id == topic.id]
     scores: dict[str, Any] = {
         "report": score(
             report_evals,
@@ -234,7 +262,6 @@ async def _run_topic(
     entry["done"] = True
     entry.pop("error", None)
     results.save()
-    log(f"{topic.id}: done")
 
 
 # ---------------------------------------------------------------- LangSmith
@@ -378,6 +405,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", required=True, choices=VERSIONS, help="v1: verify off")
     parser.add_argument("--limit", type=int, help="only the first N topics")
     parser.add_argument("--results", type=Path, help="results file (default results/<v>.json)")
+    parser.add_argument(
+        "--rescore", action="store_true", help="rescore done topics with a failed judge call"
+    )
     args = parser.parse_args(argv)
 
     topic_set, questions = load()
@@ -393,7 +423,9 @@ def main(argv: list[str] | None = None) -> int:
 
     async def run() -> Pipeline:
         async with BackendPipeline.open(settings) as pipeline:
-            await run_topics(pipeline, results, topics, questions, topic_set, judge)
+            await run_topics(
+                pipeline, results, topics, questions, topic_set, judge, rescore=args.rescore
+            )
             return pipeline
 
     pipeline = asyncio.run(run())

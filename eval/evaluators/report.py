@@ -49,6 +49,10 @@ from dataset_schema import Aspect, Slug, Text, _Strict
 from evaluators.judge import Judge, JudgeError, ask, by_id, escape, failed, judge_from_env, result
 
 Label = Annotated[str, StringConstraints(pattern=r"^S[1-9][0-9]*$")]
+# Most statements graded in one judge call. A big section's verdicts otherwise outgrow a free
+# tier's per-request output cap (Groq: ~1K output tokens per minute); each item is judged on
+# its own, so splitting a section changes no verdict.
+SUPPORT_BATCH = 8
 Verdict = Literal["supported", "partial", "unsupported"]
 
 
@@ -305,6 +309,15 @@ def _readability(judge: Judge, report: ReportSnapshot) -> dict:
 
 
 def _judge_support(judge: Judge, items: list[tuple[str, list[str]]]) -> list[Verdict]:
+    """Verdicts for (statement, cited passages) items in item order, `SUPPORT_BATCH` per call."""
+    return [
+        verdict
+        for start in range(0, len(items), SUPPORT_BATCH)
+        for verdict in _judge_support_batch(judge, items[start : start + SUPPORT_BATCH])
+    ]
+
+
+def _judge_support_batch(judge: Judge, items: list[tuple[str, list[str]]]) -> list[Verdict]:
     """One judge call for a batch of (statement, cited passages); verdicts in item order."""
     ids = [f"c{i}" for i in range(1, len(items) + 1)]
     user = "\n\n".join(
