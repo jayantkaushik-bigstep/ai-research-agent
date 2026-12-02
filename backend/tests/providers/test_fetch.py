@@ -15,14 +15,19 @@ Behaviours covered:
   plain text passed through, empty page rejected, DNS failure reported
 - cache: a hit skips the network, a success is written, failures are not written, a cache
   outage never stops a fetch
+- tracing (RP-67): each fetch is a LangSmith `tool` run named `fetch` whose inputs are the host
+  only and whose outputs are the outcome only (no URL path/query, no page text); nothing is
+  traced while tracing is off. A mock LangSmith client stands in, so nothing is sent.
 """
 
 import asyncio
 import logging
 import socket
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import httpx
+import langsmith
 import pytest
 import respx
 
@@ -63,6 +68,11 @@ class BrokenCache:
 
     async def put(self, url: str, text: str, http_status: int | None) -> None:
         raise ConnectionError("database down")
+
+
+def traced_runs(client: MagicMock) -> list[dict]:
+    """Every run the mock LangSmith client was asked to create or update, as keyword args."""
+    return [c.kwargs for c in client.mock_calls if c[0] in ("create_run", "update_run")]
 
 
 def fetcher(hosts: dict[str, list[str]] | None = None, **kwargs) -> SafeFetcher:
@@ -348,10 +358,13 @@ async def test_page_without_main_text_is_rejected(mock_http: respx.MockRouter) -
 async def test_cache_hit_skips_the_network(mock_http: respx.MockRouter) -> None:
     url = "https://example.test/cached"
     cache = MemoryCache({url: CachedPage(text="cached text", http_status=200)})
-    async with fetcher({}, cache=cache) as f:  # no DNS entries: any lookup would fail
-        result = await f.fetch(url)
+    client = MagicMock(spec=langsmith.Client)
+    with langsmith.tracing_context(enabled=False, client=client):
+        async with fetcher({}, cache=cache) as f:  # no DNS entries: any lookup would fail
+            result = await f.fetch(url)
     assert (result.ok, result.text, result.from_cache) == (True, "cached text", True)
     assert mock_http.calls.call_count == 0
+    assert client.mock_calls == []  # tracing off: the traced wrapper sends nothing
 
 
 async def test_successful_fetch_is_cached_and_failures_are_not(
@@ -360,13 +373,28 @@ async def test_successful_fetch_is_cached_and_failures_are_not(
     mock_http.get(f"https://{PUBLIC_IP}/good").respond(200, headers=HTML, content=ARTICLE_HTML)
     mock_http.get(f"https://{PUBLIC_IP}/bad").respond(404, headers=HTML, content=b"no")
     cache = MemoryCache()
-    async with fetcher(cache=cache) as f:
-        await f.fetch("https://example.test/good")
-        await f.fetch("https://example.test/bad")
-        again = await f.fetch("https://example.test/good")
+    client = MagicMock(spec=langsmith.Client)
+    with langsmith.tracing_context(enabled=True, client=client):
+        async with fetcher(cache=cache) as f:
+            await f.fetch("https://example.test/good")
+            await f.fetch("https://example.test/bad?q=private-query")
+            again = await f.fetch("https://example.test/good")
     assert cache.writes == ["https://example.test/good"]
     assert again.from_cache
     assert mock_http.calls.call_count == 2
+
+    # Each fetch is one traced `fetch` tool run carrying the host and the outcome only.
+    runs = traced_runs(client)
+    assert {(r["name"], r["run_type"]) for r in runs} == {("fetch", "tool")}
+    assert [r["inputs"] for r in runs if r["inputs"]] == [{"host": "example.test"}] * 3
+    assert [r["outputs"] for r in runs if r["outputs"]] == [
+        {"ok": True, "error": None, "from_cache": False, "http_status": 200},
+        {"ok": False, "error": "http_error", "from_cache": False, "http_status": 404},
+        {"ok": True, "error": None, "from_cache": True, "http_status": 200},
+    ]
+    posted = repr(runs)
+    assert "private-query" not in posted and "/good" not in posted
+    assert "scooter battery" not in posted  # no page text
 
 
 async def test_cache_outage_never_stops_a_fetch(

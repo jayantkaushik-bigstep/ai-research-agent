@@ -12,7 +12,11 @@ Every server-side fetch of a URL that came from search results or a user goes th
 - follows at most 3 redirects by hand, re-checking each hop the same way;
 - stops after 10 s in total and 2 MB of body, and accepts HTML or plain text only;
 - extracts the main text with trafilatura;
-- reads and writes a shared page cache (7-day TTL) when one is supplied.
+- reads and writes a shared page cache (7-day TTL) when one is supplied;
+- traces each `fetch()` as a LangSmith `tool` run named `fetch` (counted by
+  `eval/system_metrics.toml`), nested under the calling graph node's run. The trace carries the
+  URL's host and the outcome (`ok`, `error`, `from_cache`, `http_status`) only, never the full
+  URL or the page text (Contract 6). It is a no-op while tracing is off.
 
 Expected failures never raise: `fetch()` returns a `FetchResult` with `ok=False` and a short
 `error` code, so a failing source is skipped and never cited.
@@ -30,6 +34,7 @@ from typing import Protocol, Self
 
 import httpx
 import trafilatura
+from langsmith import traceable
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +115,24 @@ async def system_resolver(host: str, port: int) -> list[str]:
     return list(dict.fromkeys(str(info[4][0]) for info in infos))
 
 
+def _trace_inputs(inputs: dict) -> dict:
+    """The traced inputs of a fetch: the URL's host only (a path or query can carry user input)."""
+    return {"host": _host_for_log(inputs.get("url", ""))}
+
+
+def _trace_outputs(result: FetchResult | None) -> dict:
+    """The traced outputs of a fetch: the outcome only, never the page text. `None` when an
+    unexpected exception ended the fetch (the run then records the error instead)."""
+    if result is None:
+        return {}
+    return {
+        "ok": result.ok,
+        "error": result.error,
+        "from_cache": result.from_cache,
+        "http_status": result.http_status,
+    }
+
+
 class SafeFetcher:
     """Fetches public web pages safely. Create one per process or job and close it when done."""
 
@@ -145,6 +168,12 @@ class SafeFetcher:
     async def aclose(self) -> None:
         await self._client.aclose()
 
+    @traceable(
+        name="fetch",
+        run_type="tool",
+        process_inputs=_trace_inputs,
+        process_outputs=_trace_outputs,
+    )
     async def fetch(self, url: str) -> FetchResult:
         cached = await self._cache_get(url)
         if cached is not None:

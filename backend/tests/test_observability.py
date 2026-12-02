@@ -19,10 +19,11 @@ SECRET = "test-jwt-secret-" + "x" * 40
 
 @pytest.fixture
 def env(monkeypatch: pytest.MonkeyPatch):  # noqa: ANN201
-    """A private copy of os.environ, and langsmith's global switch reset afterwards, so
-    configure_tracing can't leak into other tests."""
+    """A private copy of os.environ, and langsmith's global switch reset before and after, so
+    configure_tracing can't leak between tests (API startup calls it too, RP-67)."""
     copy = dict(os.environ)
     monkeypatch.setattr(os, "environ", copy)
+    langsmith.configure(enabled=None)
     langsmith_utils.get_env_var.cache_clear()
     yield copy
     langsmith.configure(enabled=None)  # back to "decide from the environment"

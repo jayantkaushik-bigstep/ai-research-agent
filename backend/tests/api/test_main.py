@@ -15,11 +15,14 @@ from pathlib import Path
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from langsmith import utils as langsmith_utils
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app import main as app_main
 from app.config import Settings
 from app.logs import JsonFormatter
 from app.main import create_app
+from app.observability import configure_tracing
 from app.quota import QuotaExceeded, ReportNotFound, next_reset
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -66,8 +69,23 @@ def test_health_touches_no_dependency() -> None:
     assert response.json() == {"status": "ok"}
 
 
-def test_ready_when_db_and_redis_are_up(client: TestClient) -> None:
-    response = client.get("/api/ready")
+def test_ready_when_db_and_redis_are_up(
+    database_url: str, redis_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Startup configures tracing with the app's settings (RP-67: inline chat turns are traced),
+    # through the real function, so with no LangSmith key in test settings it stays off.
+    calls: list[Settings] = []
+
+    def spy(settings: Settings) -> bool:
+        calls.append(settings)
+        return configure_tracing(settings)
+
+    monkeypatch.setattr(app_main, "configure_tracing", spy)
+    settings = _settings(database_url, redis_url)
+    with TestClient(create_app(settings)) as client:
+        assert calls == [settings]
+        assert langsmith_utils.tracing_is_enabled() is False
+        response = client.get("/api/ready")
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "database": "ok", "redis": "ok"}
 
