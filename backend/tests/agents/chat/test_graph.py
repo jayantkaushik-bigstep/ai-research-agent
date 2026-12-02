@@ -4,8 +4,9 @@ production serializer. Memory across a real Postgres restart is tests/db/test_ch
 Cases: a follow-up ("what about its cost?") is condensed with the earlier turns, so retrieval
 gets the question with its subject; the first question isn't condensed (no LLM call); a failed
 condense falls back to the question; an off-topic question (no passage) answers not-found and
-never calls the answer LLM; `[C#]` maps to source labels and citations, invalid ones are
-stripped, duplicates merged and a passage citing no source never cited; `NOT_IN_REPORT` and an
+never calls the answer LLM; `[C#]` maps to source labels and citations (also in the formats the
+real model writes: `【C1】`, `[ C1 ]`, `[C1, C2]`), invalid ones are stripped, duplicates merged,
+an id in prose left alone and a passage citing no source never cited; `NOT_IN_REPORT` and an
 answer left with no valid citation are both not-found; memory survives a new graph object on the
 same checkpointer and is trimmed to MAX_STORED_MESSAGES; another user's report is not found;
 every chat state type survives a checkpoint and unlisted ones don't.
@@ -154,9 +155,17 @@ async def test_off_topic_question_is_not_found_without_an_answer_llm_call(fakes:
     assert fakes.answer_prompts == []
 
 
-async def test_answer_cites_sources_and_strips_invalid_citations(fakes: Fakes) -> None:
+@pytest.mark.parametrize(
+    "draft",
+    [
+        "Costs fell [C1]. Range grew [C2]. Batteries got cheaper [C9].",
+        # gpt-oss on Groq really writes fullwidth brackets
+        "Costs fell 【C1】. Range grew 【C2】. Batteries got cheaper 【C9】.",
+    ],
+)
+async def test_answer_cites_sources_and_strips_invalid_citations(fakes: Fakes, draft: str) -> None:
     fakes.chunks = [chunk("Costs fell [1][2].", ["S1", "S2"]), chunk("Range grew [3].", ["S3"])]
-    fakes.draft = "Costs fell [C1]. Range grew [C2]. Batteries got cheaper [C9]."
+    fakes.draft = draft
     _, _, ask = session()
     result = await ask("What happened to costs?")
 
@@ -183,6 +192,7 @@ async def test_answer_cites_sources_and_strips_invalid_citations(fakes: Fakes) -
         "Sorry. NOT_IN_REPORT",
         "Scooters are popular.",
         "x [C7]",
+        "x 【C7】",
     ],
 )
 async def test_declined_or_uncited_answers_are_not_found(fakes: Fakes, draft: str) -> None:
@@ -236,11 +246,29 @@ def passage(pid: str, labels: list[str]) -> Passage:
     )
 
 
-def test_adjacent_citations_merge_into_unique_labels() -> None:
+@pytest.mark.parametrize(
+    "draft",
+    [
+        "A [C1]. B [C1][C2] [C3]. C [C9][C3].",
+        # Formats the real answer model (gpt-oss on Groq) writes besides `[C1]`:
+        "A 【C1】. B 【C1】【C2】 【C3】. C 【C9】【C3】.",  # fullwidth brackets
+        "A [ C1 ]. B [ C1 ][ C2 ] [ C3 ]. C [ C9 ][ C3 ].",  # spaces inside
+        "A [C1]. B [C1, C2] [C3]. C [C9, C3].",  # several ids in one bracket
+        "A 【C1】. B [ C1 ]【C2】 [C3]. C [C9,C3].",  # mixed
+    ],
+)
+def test_adjacent_citations_merge_into_unique_labels(draft: str) -> None:
     passages = [passage("C1", ["S1"]), passage("C2", ["S1", "S3"]), passage("C3", ["S2"])]
-    result = map_citations("A [C1]. B [C1][C2] [C3]. C [C9][C3].", passages)
+    result = map_citations(draft, passages)
     assert result.content == "A [S1]. B [S1][S3][S2]. C [S2]."
     assert [c.source_label for c in result.citations] == ["S1", "S3", "S2"]
+
+
+def test_ids_in_prose_are_not_citations() -> None:
+    # Only a bracketed run is a citation: "C3PO" and a bare "C1" stay as written.
+    result = map_citations("C3PO cites C1 [C1].", [passage("C1", ["S1"]), passage("C3", ["S2"])])
+    assert result.content == "C3PO cites C1 [S1]."
+    assert [c.source_label for c in result.citations] == ["S1"]
 
 
 def test_passage_citing_no_source_is_never_a_citation() -> None:
