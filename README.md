@@ -19,7 +19,7 @@ See [docs/architecture.md](docs/architecture.md) for the exported LangGraph diag
 
 ```
 Browser (React SPA) ── no login (one built-in local user)
-Caddy ── serves the web build, proxies /api/* (SSE-friendly)
+Vite dev server ── proxies /api/* to the API (SSE-friendly); no Caddy, no TLS (deploy descoped)
 FastAPI "api" ── Postgres + pgvector · enqueues jobs on Redis · SSE progress (replay + live)
               └─ chat graph runs inline, streams tokens
 arq "worker" ── research / analysis graphs, ingest
