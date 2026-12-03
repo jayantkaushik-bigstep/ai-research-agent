@@ -1,6 +1,8 @@
 # ADR 0001: Postgres + pgvector as the single datastore
 
-- Status: Proposed (2026-11-30)
+- Status: Accepted (2026-11-30, finalized 2026-12-03). Implemented: `vector`/`citext` extensions
+  created by the first Alembic migration, `AsyncPostgresSaver` for checkpoints, `kb_chunks` with
+  an HNSW index for embeddings.
 - Supersedes: the earlier suggestion of SQLite (app data + checkpoints) and Chroma (vectors) for a local build
 
 ## Context

@@ -1,6 +1,7 @@
 # ADR 0002: Analysis agent is a separate LangGraph graph
 
-- Status: Proposed (2026-11-30)
+- Status: Accepted (2026-11-30, finalized 2026-12-03). Implemented as `app/agents/analysis/graph.py`,
+  run by its own `run_analysis` job (RP-36/RP-37).
 
 ## Context
 The brief asks us to justify whether sentiment analysis and recommendations live inside the research graph or in their own graph.
