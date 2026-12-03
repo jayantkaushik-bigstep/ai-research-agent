@@ -1,6 +1,9 @@
 # ADR 0003: Background worker (arq) with interrupt-and-exit HITL
 
-- Status: Proposed (2026-11-30)
+- Status: Accepted (2026-11-30, finalized 2026-12-03). Implemented: the arq worker runs the
+  research/analysis graphs; `human_outline` and `human_feedback` checkpoint and exit; the API
+  enqueues `resume_report` on a user action; progress streams over SSE via `run_events` + Redis
+  pub/sub, with replay.
 
 ## Context
 Generating a report takes 2 to 5 minutes and pauses twice for a human: outline approval and feedback. Running it inside the HTTP request, or inside FastAPI BackgroundTasks, loses work on restart and ties up API workers. The company stack uses Temporal, but that is heavier than this project needs.

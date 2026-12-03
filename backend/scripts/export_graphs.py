@@ -12,6 +12,7 @@ import argparse
 import re
 from pathlib import Path
 
+from app.agents.analysis.graph import build_analysis_graph
 from app.agents.chat.graph import build_chat_graph
 from app.agents.research.graph import build_graph
 from app.config import REPO_ROOT
@@ -23,6 +24,7 @@ _BLOCK = re.compile(re.escape(START) + r".*?" + re.escape(END), re.DOTALL)
 
 def graphs_block() -> str:
     research = build_graph().get_graph(xray=1).draw_mermaid().strip()
+    analysis = build_analysis_graph().get_graph().draw_mermaid().strip()
     chat = build_chat_graph().get_graph().draw_mermaid().strip()
     return (
         f"{START}\n"
@@ -31,6 +33,12 @@ def graphs_block() -> str:
         "`section_worker` is a subgraph, run once per section in parallel. Dotted edges are\n"
         "conditional; `human_outline` and `human_feedback` pause the run with `interrupt()`.\n\n"
         f"```mermaid\n{research}\n```\n\n"
+        "### Analysis graph\n\n"
+        "A separate graph (ADR 0002), run on demand on a finished report. `section_sentiment`\n"
+        "and `source_sentiment` run once per section / source batch in parallel (`Send`);\n"
+        "`overall_sentiment` waits for every branch (`defer=True`) before the strong-tier\n"
+        "overall sentiment and recommendations run.\n\n"
+        f"```mermaid\n{analysis}\n```\n\n"
         "### Chat graph\n\n"
         "One run answers one question on the chat session's checkpointer thread. With no\n"
         "passage close enough, `not_found` answers without calling the answer LLM.\n\n"
