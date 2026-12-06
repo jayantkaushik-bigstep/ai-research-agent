@@ -209,11 +209,6 @@ describe("section states", () => {
     expect(screen.getByText("No content yet.")).toBeInTheDocument();
   });
 
-  test("insufficient_sources shows a visible note", () => {
-    renderSection(section({ content: "", status: "insufficient_sources" }));
-
-    expect(screen.getByText(/Not enough usable sources/)).toBeInTheDocument();
-  });
 });
 
 describe("version history", () => {

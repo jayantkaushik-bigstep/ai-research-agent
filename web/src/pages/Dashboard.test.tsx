@@ -42,15 +42,15 @@ test("every report status renders its chip, and each topic opens its report", as
   serveReports(STATUS_LABELS.map(([status], i) => report(`r${i}`, `Topic ${i}`, status)));
   const { router } = renderWithStore(<Dashboard />, { router: true });
 
-  const table = await screen.findByRole("table", { name: "Reports" });
+  const list = await screen.findByRole("list", { name: "Reports" });
   STATUS_LABELS.forEach(([, label], i) => {
-    const link = within(table).getByRole("link", { name: `Topic ${i}` });
+    const link = within(list).getByRole("link", { name: `Topic ${i}` });
     expect(link).toHaveAttribute("href", `/reports/r${i}`);
-    const row = link.closest("tr")!;
+    const row = link.closest("li")!;
     expect(within(row as HTMLElement).getByText(label)).toBeInTheDocument();
   });
 
-  fireEvent.click(within(table).getByRole("link", { name: "Topic 2" }));
+  fireEvent.click(within(list).getByRole("link", { name: "Topic 2" }));
   await waitFor(() => expect(router!.state.location.pathname).toBe("/reports/r2"));
 });
 

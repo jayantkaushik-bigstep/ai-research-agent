@@ -33,16 +33,29 @@ export const labelSort = (a: { label: string }, b: { label: string }) =>
 export const sectionTargetId = (sectionId: string) => `section-${sectionId}-title`;
 export const sourceTargetId = (label: string) => `ref-${label}`;
 
+/** Fired when a target isn't on the open view; the report page opens the view that has it. */
+export const REVEAL_EVENT = "report:reveal";
+
 /** Scrolls to a section heading or reference and moves focus there, so keyboard users follow. */
 export function goTo(elementId: string) {
   const target = document.getElementById(elementId);
-  if (!target) return;
+  if (!target) {
+    window.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: elementId }));
+    return;
+  }
   const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  target.scrollIntoView?.({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+  target.scrollIntoView?.({
+    behavior: reduceMotion ? "auto" : "smooth",
+    block: "start",
+  });
   target.focus({ preventScroll: true });
 }
 
-const SENTIMENTS: Record<Sentiment, true> = { positive: true, neutral: true, negative: true };
+const SENTIMENTS: Record<Sentiment, true> = {
+  positive: true,
+  neutral: true,
+  negative: true,
+};
 
 /** Labels are a closed set; anything else from the API is skipped. */
 export const isSentiment = (value: unknown): value is Sentiment =>

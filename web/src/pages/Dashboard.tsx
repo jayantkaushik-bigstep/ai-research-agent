@@ -6,14 +6,11 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogContentText from "@mui/material/DialogContentText";
 import DialogTitle from "@mui/material/DialogTitle";
+import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
-import Paper from "@mui/material/Paper";
+import List from "@mui/material/List";
+import ListItem from "@mui/material/ListItem";
 import Stack from "@mui/material/Stack";
-import Table from "@mui/material/Table";
-import TableBody from "@mui/material/TableBody";
-import TableCell from "@mui/material/TableCell";
-import TableHead from "@mui/material/TableHead";
-import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 import { useState } from "react";
 import { Link as RouterLink } from "react-router";
@@ -26,24 +23,35 @@ import {
   useListReportsQuery,
   type ReportSummary,
 } from "../api/reports";
+import { TrashIcon } from "../components/icons";
 import { NewReportForm } from "../components/NewReportForm";
 import { StatusChip } from "../components/StatusChip";
 
 /** How often the list refreshes while a report is still being worked on. */
 function formatCreated(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return new Date(iso).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
 }
 
 /** The app's home page: start a report, see every report with its status, delete one. */
 export function Dashboard() {
   const [polling, setPolling] = useState(false);
-  const { data: reports, isLoading, error, refetch } = useListReportsQuery(undefined, {
+  const {
+    data: reports,
+    isLoading,
+    error,
+    refetch,
+  } = useListReportsQuery(undefined, {
     pollingInterval: polling ? ACTIVE_POLL_MS : 0,
   });
   const shouldPoll = (reports ?? []).some((r) => isActive(r.status));
   if (shouldPoll !== polling) setPolling(shouldPoll);
 
-  const [pendingDelete, setPendingDelete] = useState<ReportSummary | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<ReportSummary | null>(
+    null,
+  );
   const [deleteReport, deleteState] = useDeleteReportMutation();
 
   async function confirmDelete() {
@@ -57,17 +65,23 @@ export function Dashboard() {
   }
 
   return (
-    <Stack spacing={4}>
-      <Typography variant="h4" component="h1">
-        Reports
-      </Typography>
-
-      <Paper sx={{ p: 3 }}>
+    <Stack spacing={5} sx={{ maxWidth: 760, mx: "auto" }}>
+      <Stack spacing={3} sx={{ pt: { xs: 2, md: 8 } }}>
+        <Typography
+          variant="h4"
+          component="h1"
+          sx={{ textAlign: "center", fontSize: { xs: 26, md: 32 } }}
+        >
+          What would you like to research?
+        </Typography>
         <NewReportForm />
-      </Paper>
+      </Stack>
 
       {isLoading ? (
-        <CircularProgress aria-label="Loading reports" />
+        <CircularProgress
+          aria-label="Loading reports"
+          sx={{ alignSelf: "center" }}
+        />
       ) : error ? (
         <Alert
           severity="error"
@@ -80,50 +94,68 @@ export function Dashboard() {
           {errorMessage(error)}
         </Alert>
       ) : !reports?.length ? (
-        <Typography color="text.secondary">
+        <Typography color="text.secondary" sx={{ textAlign: "center" }}>
           No reports yet. Enter a topic above to start one.
         </Typography>
       ) : (
-        <Paper>
-          <Table aria-label="Reports">
-            <TableHead>
-              <TableRow>
-                <TableCell>Topic</TableCell>
-                <TableCell>Status</TableCell>
-                <TableCell>Created</TableCell>
-                <TableCell align="right" aria-label="Actions" />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {reports.map((report) => (
-                <TableRow key={report.id}>
-                  <TableCell>
-                    <Link component={RouterLink} to={`/reports/${encodeURIComponent(report.id)}`}>
-                      {report.topic}
-                    </Link>
-                  </TableCell>
-                  <TableCell>
-                    <StatusChip status={report.status} />
-                  </TableCell>
-                  <TableCell>{formatCreated(report.created_at)}</TableCell>
-                  <TableCell align="right">
-                    <Button
-                      color="error"
-                      size="small"
-                      onClick={() => {
-                        deleteState.reset();
-                        setPendingDelete(report);
-                      }}
-                      aria-label={`Delete report: ${report.topic}`}
-                    >
-                      Delete
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Paper>
+        <Stack spacing={1}>
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            sx={{ fontWeight: 600 }}
+          >
+            Your reports
+          </Typography>
+          <List aria-label="Reports" disablePadding>
+            {reports.map((report) => (
+              <ListItem
+                key={report.id}
+                disableGutters
+                sx={{
+                  gap: 2,
+                  px: 2,
+                  py: 1.25,
+                  borderRadius: 3,
+                  "&:hover": { bgcolor: "action.hover" },
+                  "&:hover .delete-report, & .delete-report:focus-visible": {
+                    opacity: 1,
+                  },
+                }}
+              >
+                <Stack sx={{ flex: 1, minWidth: 0 }}>
+                  <Link
+                    component={RouterLink}
+                    to={`/reports/${encodeURIComponent(report.id)}`}
+                    noWrap
+                    sx={{ fontWeight: 500 }}
+                  >
+                    {report.topic}
+                  </Link>
+                  <Typography variant="caption" color="text.secondary">
+                    {formatCreated(report.created_at)}
+                  </Typography>
+                </Stack>
+                <StatusChip status={report.status} />
+                <IconButton
+                  className="delete-report"
+                  size="small"
+                  color="error"
+                  onClick={() => {
+                    deleteState.reset();
+                    setPendingDelete(report);
+                  }}
+                  aria-label={`Delete report: ${report.topic}`}
+                  sx={{
+                    opacity: { xs: 1, md: 0 },
+                    transition: "opacity 120ms",
+                  }}
+                >
+                  <TrashIcon fontSize="small" />
+                </IconButton>
+              </ListItem>
+            ))}
+          </List>
+        </Stack>
       )}
 
       <Dialog
@@ -134,8 +166,8 @@ export function Dashboard() {
         <DialogTitle id="delete-report-title">Delete this report?</DialogTitle>
         <DialogContent>
           <DialogContentText>
-            "{pendingDelete?.topic}" and its sources, analysis and chats will be deleted. This
-            can't be undone.
+            "{pendingDelete?.topic}" and its sources, analysis and chats will be
+            deleted. This can't be undone.
           </DialogContentText>
           {deleteState.error && (
             <Alert severity="error" sx={{ mt: 2 }}>
@@ -144,10 +176,17 @@ export function Dashboard() {
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setPendingDelete(null)} disabled={deleteState.isLoading}>
+          <Button
+            onClick={() => setPendingDelete(null)}
+            disabled={deleteState.isLoading}
+          >
             Cancel
           </Button>
-          <Button color="error" onClick={confirmDelete} disabled={deleteState.isLoading}>
+          <Button
+            color="error"
+            onClick={confirmDelete}
+            disabled={deleteState.isLoading}
+          >
             {deleteState.isLoading ? "Deleting…" : "Delete"}
           </Button>
         </DialogActions>

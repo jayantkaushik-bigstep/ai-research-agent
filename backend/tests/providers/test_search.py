@@ -10,7 +10,7 @@ import pytest
 import respx
 
 from app.config import Settings
-from app.providers import search
+from app.providers import keypool, search
 from app.providers.search import (
     OVERFETCH,
     DdgsSearch,
@@ -189,6 +189,14 @@ def test_empty_chain_rejected() -> None:
             {"search_provider": "tavily", "tavily_api_key": "test-tavily-key"},
             ["tavily", "ddgs", "wikipedia"],
         ),
+        (
+            {
+                "search_provider": "tavily",
+                "tavily_api_key": "test-tavily-a",
+                "tavily_api_keys": "test-tavily-b",
+            },
+            ["tavily", "tavily", "ddgs", "wikipedia"],
+        ),
         ({"search_provider": "wikipedia"}, ["wikipedia", "ddgs"]),
         ({}, ["fake"]),
     ],
@@ -253,6 +261,31 @@ async def test_tavily_maps_results_sends_key_and_survives_nulls() -> None:
     assert request.headers["authorization"] == "Bearer test-tavily-key"
     body = json.loads(request.content)
     assert (body["query"], body["max_results"]) == ("solar", 3)
+
+
+@respx.mock
+async def test_spent_tavily_key_moves_the_chain_to_the_next_key_and_is_skipped_after() -> None:
+    keypool.reset()
+    route = respx.post(TAVILY_URL).mock(
+        side_effect=[
+            httpx.Response(429, json={"detail": {"error": "rate limit"}}),
+            httpx.Response(200, json={"results": [{"url": "https://t.test/1", "title": "T"}]}),
+            httpx.Response(200, json={"results": [{"url": "https://t.test/2", "title": "T"}]}),
+        ]
+    )
+    settings = make(
+        search_provider="tavily", tavily_api_key="test-tavily-a", tavily_api_keys="test-tavily-b"
+    )
+    first = await get_search_provider(settings).search("solar", 1)
+    second = await get_search_provider(settings).search("solar", 1)
+
+    assert [h.url for h in first + second] == ["https://t.test/1", "https://t.test/2"]
+    assert [c.request.headers["authorization"] for c in route.calls] == [
+        "Bearer test-tavily-a",
+        "Bearer test-tavily-b",
+        "Bearer test-tavily-b",  # the spent key is not asked again during its cooldown
+    ]
+    keypool.reset()
 
 
 @respx.mock

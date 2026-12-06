@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { NOT_IN_REPORT_TEXT, type ChatCitation } from "../api/chat";
 import { sampleChat, sampleCitations, sseEvent, sseResponse } from "../mocks/chat";
@@ -91,6 +91,26 @@ describe("preparing the report", () => {
 });
 
 describe("asking", () => {
+  test("the view follows the newest text as the answer streams", async () => {
+    reportIngested(true);
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const stream = liveStream();
+    server.use(
+      http.post("/api/reports/:reportId/chats", () => HttpResponse.json(sampleChat, { status: 201 })),
+      http.post(MESSAGES, () => stream.response(), { once: true }),
+    );
+    renderWithStore(<ChatWindow reportId={sampleReport.id} />);
+    await ask("How much?");
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    scrollIntoView.mockClear();
+
+    stream.send('event: token\ndata: {"text": "Costs"}\n\n');
+    await screen.findByText("Costs");
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    stream.close();
+  });
+
   test("the answer streams in, then ends with its citation chips", async () => {
     reportIngested(true);
     let chatsCreated = 0;
@@ -191,7 +211,7 @@ describe("asking", () => {
 
     const note = await screen.findByTestId("not-in-report");
     expect(note).toHaveAttribute("role", "note");
-    expect(note).toHaveClass("MuiAlert-outlinedInfo");
+    expect(note).toHaveClass("MuiAlert-standardInfo");
     expect(note).toHaveTextContent(`Not in the report${NOT_IN_REPORT_TEXT}`);
     expect(screen.queryByTestId("answer")).not.toBeInTheDocument();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();

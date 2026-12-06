@@ -27,6 +27,7 @@ from ddgs import DDGS
 from tavily import AsyncTavilyClient
 
 from app.config import Settings, get_settings
+from app.providers import keypool
 
 logger = logging.getLogger(__name__)
 
@@ -147,8 +148,13 @@ class TavilySearch:
         return "TavilySearch()"
 
     async def search(self, query: str, k: int) -> list[SearchHit]:
-        async with AsyncTavilyClient(api_key=self._api_key) as client:
-            data = await client.search(query, max_results=k, timeout=self._timeout_s)
+        try:
+            async with AsyncTavilyClient(api_key=self._api_key) as client:
+                data = await client.search(query, max_results=k, timeout=self._timeout_s)
+        except Exception as exc:
+            if keypool.is_key_exhausted(exc):  # the chain moves on to the next key
+                keypool.mark_exhausted("tavily", self._api_key)
+            raise
         return [
             SearchHit(_text(row, "url"), _text(row, "title"), _text(row, "content"), self.name)
             for row in (data or {}).get("results") or []
@@ -264,8 +270,12 @@ def get_search_provider(settings: Settings | None = None) -> FallbackSearch:
     for name in order:
         if name == "ddgs":
             providers.append(DdgsSearch(ddgs_timeout))
-        elif name == "tavily" and s.tavily_api_key is not None:
-            providers.append(TavilySearch(s.tavily_api_key.get_secret_value(), s.search_timeout_s))
+        elif name == "tavily":
+            # One entry per key: a spent key fails fast and the chain tries the next key.
+            providers += [
+                TavilySearch(key, s.search_timeout_s)
+                for key in keypool.order_keys(s.api_keys("tavily"))
+            ]
         elif name == "wikipedia":
             providers.append(WikipediaSearch(s.wikipedia_user_agent, s.search_timeout_s))
     return FallbackSearch(providers, s.search_timeout_s)
