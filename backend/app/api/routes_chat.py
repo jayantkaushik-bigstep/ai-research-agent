@@ -42,7 +42,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from redis.exceptions import LockError, RedisError
 
 from app import quota
-from app.agents.chat.graph import ChatAnswer
+from app.agents.chat.graph import NOT_FOUND_TEXT, ChatAnswer
 from app.db.models import ChatMessage as ChatMessageRow
 from app.db.models import ChatRole, Report
 from app.db.models import ChatSession as ChatSessionRow
@@ -100,7 +100,11 @@ def _message_out(row: ChatMessageRow) -> ChatMessage:
         role=row.role.value,
         content=row.content,
         citations=citations,
-        not_found=row.role == ChatRole.assistant and not citations,
+        # An uncited reply is "not found" only when it is that fixed text: a greeting's reply
+        # has no citations either.
+        not_found=(
+            row.role == ChatRole.assistant and not citations and row.content == NOT_FOUND_TEXT
+        ),
         created_at=row.created_at,
     )
 

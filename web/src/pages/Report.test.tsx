@@ -76,19 +76,16 @@ const finalizeButton = () => screen.getByRole("button", { name: "Finalize report
 const reportField = () =>
   within(screen.getByRole("form", { name: "Feedback on the report" })).getByRole("textbox");
 
-test("renders the report's sections in outline order, its references, analysis, then the chat", async () => {
+test("shows the report, sources, analysis and chat as separate views in a left rail", async () => {
   renderAt("/reports/rep-1");
 
   expect(
     await screen.findByRole("heading", { level: 1, name: "Heat pumps in cold climates" }),
   ).toBeInTheDocument();
-  const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-  expect(headings).toEqual([
+  // The report view is open first: sections in outline order, and only those.
+  expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
     "Performance",
     "Costs",
-    "References",
-    "Analysis",
-    "Ask about this report",
   ]);
   expect(screen.getAllByRole("button", { name: /^Citation 1:/ })).toHaveLength(3);
   // Awaiting feedback: every section takes a change request; the report takes one and Finalize.
@@ -101,8 +98,39 @@ test("renders the report's sections in outline order, its references, analysis, 
   // Written: no run progress and no outline to approve.
   expect(screen.queryByRole("region", { name: "Report progress" })).toBeNull();
   expect(screen.queryByRole("region", { name: "Outline" })).toBeNull();
+  // The other views aren't mounted until opened.
+  expect(screen.queryByRole("heading", { level: 2, name: "References" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("tab", { name: /^Sources/ }));
+  expect(screen.getByRole("heading", { level: 2, name: "References" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { level: 2, name: "Costs" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Analysis" }));
+  expect(await screen.findByRole("heading", { level: 2, name: "Analysis" })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Chat with report" }));
   // The report isn't ingested yet, so the chat offers to prepare it.
-  expect(screen.getByRole("button", { name: "Prepare for questions" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Prepare for questions" })).toBeInTheDocument();
+});
+
+test("a section left unwritten for lack of sources is not shown to the reader", async () => {
+  serveReport({}, { "sec-2": { status: "insufficient_sources", content: "" } });
+  renderAt("/reports/rep-1");
+
+  await screen.findByRole("heading", { level: 2, name: "Performance" });
+  expect(screen.queryByRole("heading", { level: 2, name: "Costs" })).toBeNull();
+  expect(screen.queryByText(/Not enough usable sources/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Request change to Costs" })).toBeNull();
+});
+
+test("analysis and chat are locked until the draft is settled, even when the URL asks for them", async () => {
+  serveReport({ status: "revising" });
+  renderAt("/reports/rep-1?tab=chat");
+
+  await screen.findByRole("heading", { level: 2, name: "Performance" });
+  expect(screen.getByRole("tab", { name: "Analysis" })).toBeDisabled();
+  expect(screen.getByRole("tab", { name: "Chat with report" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Prepare for questions" })).toBeNull();
 });
 
 const plannedOutline = {
@@ -283,9 +311,12 @@ test("Request change on a section sends that section's id, then locks until revi
   expect(finalizeButton()).toBeDisabled();
 
   // The next refresh shows the worker revising the targeted section.
-  serveReport({ status: "revising", updated_at: "2026-11-30T09:30:00Z" }, {
-    "sec-2": { status: "drafting" },
-  });
+  serveReport(
+    { status: "revising", updated_at: "2026-11-30T09:30:00Z" },
+    {
+      "sec-2": { status: "drafting" },
+    },
+  );
   await nextPoll();
   expect(await screen.findByText("Revising 1 section…")).toBeInTheDocument();
   expect(within(region("Costs")).getByText("Revising…")).toBeInTheDocument();
@@ -335,16 +366,27 @@ test("analysis refs scroll to and focus the section or source they point to", as
   });
   Element.prototype.scrollIntoView = scrollIntoView; // jsdom has no scrolling
   try {
-    renderAt("/reports/rep-1");
+    renderAt("/reports/rep-1?tab=analysis");
     const risks = within(await screen.findByRole("list", { name: "Risks" }));
 
+    // The section lives on the report view, so the ref opens that view first.
     fireEvent.click(risks.getByRole("button", { name: "Go to section: Costs" }));
-    const costs = screen.getByRole("heading", { level: 2, name: "Costs" });
+    const costs = await screen.findByRole("heading", { level: 2, name: "Costs" });
+    await waitFor(() => expect(costs).toHaveFocus());
     expect(scrolled).toEqual([costs]);
-    expect(costs).toHaveFocus();
 
-    fireEvent.click(risks.getByRole("button", { name: /^Go to source \[2\]/ }));
-    const reference = within(region("References")).getAllByRole("listitem")[1];
+    fireEvent.click(screen.getByRole("tab", { name: "Analysis" }));
+    fireEvent.click(
+      within(await screen.findByRole("list", { name: "Risks" })).getByRole("button", {
+        name: /^Go to source \[2\]/,
+      }),
+    );
+    const reference = (
+      await within(await screen.findByRole("region", { name: "References" })).findAllByRole(
+        "listitem",
+      )
+    )[1];
+    await waitFor(() => expect(reference).toHaveFocus());
     expect(reference).toHaveTextContent("Heat pump installation cost survey");
     expect(scrolled).toEqual([costs, reference]);
     expect(reference).toHaveFocus();

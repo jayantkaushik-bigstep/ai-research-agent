@@ -72,17 +72,20 @@ graph TD;
 	condense(condense)
 	retrieve(retrieve)
 	not_found(not_found)
+	smalltalk(smalltalk)
 	answer(answer)
 	map_citations(map_citations)
 	remember(remember)
 	__end__([<p>__end__</p>]):::last
-	__start__ --> condense;
+	__start__ -.-> condense;
+	__start__ -.-> smalltalk;
 	answer --> map_citations;
 	condense --> retrieve;
 	map_citations --> remember;
 	not_found --> remember;
 	retrieve -.-> answer;
 	retrieve -.-> not_found;
+	smalltalk --> remember;
 	remember --> __end__;
 	classDef default fill:#f2f0ff,line-height:1.2
 	classDef first fill-opacity:0

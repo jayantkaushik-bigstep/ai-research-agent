@@ -80,6 +80,10 @@ class Settings(BaseSettings):
     fallback_model_strong: str | None = None
     groq_api_key: SecretStr | None = None
     google_api_key: SecretStr | None = None
+    # Extra keys for the same provider, comma-separated. A call whose key runs out moves to the
+    # next one at once (app/providers/keypool.py). The single *_API_KEY above stays the first.
+    groq_api_keys: SecretStr | None = None
+    google_api_keys: SecretStr | None = None
     ollama_base_url: str | None = None
     llm_timeout_s: float = Field(default=60.0, gt=0)
     # Shared rate limits per provider (Redis token buckets). Unset = no limit. Set these from
@@ -95,6 +99,7 @@ class Settings(BaseSettings):
     # Search
     search_provider: SearchProvider = "fake"
     tavily_api_key: SecretStr | None = None
+    tavily_api_keys: SecretStr | None = None  # extra keys, comma-separated
     search_timeout_s: float = Field(default=15.0, gt=0)
     # Wikipedia asks API clients to send a descriptive User-Agent. The default is generic on
     # purpose. If you add contact details, use a team address or project URL, never a personal
@@ -184,6 +189,21 @@ class Settings(BaseSettings):
             "groq": (self.groq_rpm, self.groq_tpm),
             "gemini": (self.gemini_rpm, self.gemini_tpm),
         }.get(provider, (None, None))
+
+    def api_keys(self, provider: str) -> list[str]:
+        """Every key for a provider: its `*_API_KEY` first, then the comma-separated extras
+        (`*_API_KEYS`), without blanks or duplicates. Empty when it has none."""
+        fields = {
+            "groq": (self.groq_api_key, self.groq_api_keys),
+            "gemini": (self.google_api_key, self.google_api_keys),
+            "tavily": (self.tavily_api_key, self.tavily_api_keys),
+        }.get(provider, (None, None))
+        raw: list[str] = []
+        if fields[0] is not None:
+            raw.append(fields[0].get_secret_value())
+        if fields[1] is not None:
+            raw += fields[1].get_secret_value().split(",")
+        return list(dict.fromkeys(k.strip() for k in raw if k.strip()))
 
     def _missing_key(self, provider: str, key_field: str | None, kind: str) -> list[str]:
         if key_field is None or getattr(self, key_field) is not None:

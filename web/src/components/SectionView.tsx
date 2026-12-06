@@ -2,6 +2,7 @@ import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import CircularProgress from "@mui/material/CircularProgress";
+import { alpha } from "@mui/material/styles";
 import Typography from "@mui/material/Typography";
 import { useMemo, useRef, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
@@ -21,7 +22,6 @@ import { sectionTargetId } from "./reportRefs";
 import { VersionDrawer } from "./VersionDrawer";
 
 const STATUS_NOTES: Partial<Record<ReportSection["status"], string>> = {
-  insufficient_sources: "Not enough usable sources were found for this section.",
   weak: "Few sentences in this section survived citation checks.",
 };
 
@@ -77,9 +77,13 @@ export function SectionView({
             component="mark"
             title="This claim could not be verified against its source"
             sx={{
-              bgcolor: "warning.light",
+              // A soft tint plus a dotted amber underline: flagged, but the text stays readable.
+              bgcolor: (t) => alpha(t.palette.warning.main, t.palette.mode === "dark" ? 0.16 : 0.2),
               color: "inherit",
               textDecoration: "underline dotted",
+              textDecorationColor: (t) => t.palette.warning.main,
+              textUnderlineOffset: "3px",
+              borderRadius: 0.5,
               px: 0.25,
             }}
           >

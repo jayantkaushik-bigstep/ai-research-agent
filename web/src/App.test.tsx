@@ -10,7 +10,7 @@ test("opens straight to the dashboard inside the app shell, with no login", asyn
   render(<App store={makeStore()} router={createMemoryRouter(routes)} />);
 
   expect(screen.getByRole("banner")).toHaveTextContent("ResearchPilot");
-  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Reports");
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("What would you like to research?");
   // Served by the default MSW handler for /api/reports.
   expect(
     await screen.findByText("Battery swapping for electric scooters in India"),

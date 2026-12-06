@@ -1,7 +1,8 @@
 """Chat graph (RP-41): answer questions about one report, only from that report.
 
 ```
-START → condense → retrieve → no passages: not_found ─────────────────────┐
+START → smalltalk (a greeting, thanks, bye) ──────────────────────────────┐
+      → condense → retrieve → no passages: not_found ─────────────────────┤
                             → answer → map_citations ──────────────────────┴→ remember → END
 ```
 
@@ -12,6 +13,11 @@ a `ChatAnswer` (`content`, `citations`, `not_found`) matching the web contract
 model's raw tokens: those carry `[C#]` markers, may be `NOT_IN_REPORT`, or may form an answer
 `map_citations` refuses (Contract 1).
 
+- **smalltalk:** a bare greeting, thanks, goodbye or "what can you do?" (`smalltalk_reply`, a
+  deterministic pattern match: no LLM, no retrieval) gets a fixed friendly reply that says
+  nothing about the report, so Contract 1 is untouched. Anything else, including an unrelated
+  task ("write me a poem"), takes the report path below and ends "This isn't covered in the
+  report." when the report doesn't answer it.
 - **condense:** with earlier turns, the fast LLM rewrites the question into a standalone one
   using the last `HISTORY_MESSAGES` messages ("what about its cost?" → "... cost of electric
   scooters?"). The first question is used as is, with no LLM call. If the rewrite fails, the
@@ -64,6 +70,43 @@ logger = logging.getLogger(__name__)
 HISTORY_MESSAGES = 6  # the last 6 turns (messages) condense a follow-up question
 MAX_STORED_MESSAGES = 20  # memory kept per chat session
 NOT_FOUND_TEXT = "This isn't covered in the report."
+
+# Smalltalk: a message that is only a greeting, thanks, goodbye or "what can you do?" gets a fixed
+# reply. Matching is on the whole (normalised) message, so "hi, what does the report say about
+# cost?" is a real question and still goes through retrieval.
+_GREET = (
+    r"(?:hi+|hello+|hey+|heya|hola|namaste|yo|sup|howdy|greetings"
+    r"|good (?:morning|afternoon|evening|day))"
+)
+_ADDRESS = r"(?: (?:there|team|bot|assistant|everyone|all|friend))?"
+_HOW_ARE_YOU = (
+    r"(?:how are you(?: doing)?(?: today)?|how is it going|how s it going|what s up|whats up)"
+)
+_SMALLTALK: list[tuple[re.Pattern[str], str]] = [
+    (
+        re.compile(rf"{_GREET}{_ADDRESS}(?: {_HOW_ARE_YOU})?|{_HOW_ARE_YOU}"),
+        "Hi! Ask me anything about this report and I'll answer from it.",
+    ),
+    (
+        re.compile(
+            r"(?:great |ok |okay )?(?:thanks?|thank you|thx|ty|cheers)(?: (?:so|very) much)?"
+            r"|ok(?:ay)?|got it|cool|nice|great|awesome|perfect"
+        ),
+        "You're welcome! Ask another question about the report anytime.",
+    ),
+    (
+        re.compile(r"bye+|goodbye|good night|see you(?: later)?|cya|take care"),
+        "Goodbye! Come back whenever you have more questions about the report.",
+    ),
+    (
+        re.compile(
+            r"help|what can you do|who are you|what are you"
+            r"|how (?:do|can) i use (?:you|this)|how does this work"
+        ),
+        "I answer questions about this report, using only what it says, with the sources it "
+        "cites. Try asking about a section or a figure in it.",
+    ),
+]
 
 # A run of adjacent citation markers (and the space before it), and the numbers inside one run.
 # The prompt asks for `[C1]`, but the real answer model also writes `【C1】` (fullwidth brackets),
@@ -174,6 +217,18 @@ def map_citations(draft: str, passages: list[Passage]) -> ChatAnswer:
     return ChatAnswer(content=content, citations=list(citations.values()))
 
 
+def smalltalk_reply(question: str) -> str | None:
+    """The fixed reply when the whole message is a greeting, thanks or goodbye, else None."""
+    text = re.sub(r"[^a-z0-9 ]+", " ", question.lower().replace("'", " ")).strip()
+    text = re.sub(r"\s+", " ", text)
+    if not text:
+        return None
+    for pattern, reply in _SMALLTALK:
+        if pattern.fullmatch(text):
+            return reply
+    return None
+
+
 # ---------------------------------------------------------------- nodes
 
 
@@ -224,6 +279,15 @@ async def retrieve(state: ChatState, config: RunnableConfig) -> dict[str, list[P
         for i, chunk in enumerate(chunks, start=1)
     ]
     return {"passages": passages}
+
+
+def _entry(state: ChatState) -> str:
+    return "smalltalk" if smalltalk_reply(state["question"]) else "condense"
+
+
+def smalltalk(state: ChatState) -> dict[str, ChatAnswer]:
+    """A fixed reply with no claim about the report, so it carries no citation by design."""
+    return {"answer": ChatAnswer(content=smalltalk_reply(state["question"]) or NOT_FOUND_TEXT)}
 
 
 def _has_passages(state: ChatState) -> str:
@@ -278,15 +342,17 @@ def build_chat_graph(checkpointer: Checkpointer = None) -> CompiledStateGraph:
     graph.add_node("condense", condense)
     graph.add_node("retrieve", retrieve)
     graph.add_node("not_found", not_found)
+    graph.add_node("smalltalk", smalltalk)
     graph.add_node("answer", answer)
     graph.add_node("map_citations", cite)
     graph.add_node("remember", remember)
-    graph.add_edge(START, "condense")
+    graph.add_conditional_edges(START, _entry, ["smalltalk", "condense"])
     graph.add_edge("condense", "retrieve")
     graph.add_conditional_edges("retrieve", _has_passages, ["answer", "not_found"])
     graph.add_edge("answer", "map_citations")
     graph.add_edge("map_citations", "remember")
     graph.add_edge("not_found", "remember")
+    graph.add_edge("smalltalk", "remember")
     graph.add_edge("remember", END)
     return graph.compile(checkpointer=checkpointer)
 

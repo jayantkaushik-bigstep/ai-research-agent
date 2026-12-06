@@ -156,6 +156,45 @@ async def test_off_topic_question_is_not_found_without_an_answer_llm_call(fakes:
 
 
 @pytest.mark.parametrize(
+    ("message", "starts_with"),
+    [
+        ("Hi", "Hi!"),
+        ("hello!!", "Hi!"),
+        ("Hey there, how are you?", "Hi!"),
+        ("Thank you so much!", "You're welcome"),
+        ("bye", "Goodbye"),
+        ("What can you do?", "I answer questions about this report"),
+    ],
+)
+async def test_smalltalk_gets_a_fixed_reply_without_retrieval_or_llm(
+    fakes: Fakes, message: str, starts_with: str
+) -> None:
+    _, _, ask = session()
+    result = await ask(message)
+    assert result.content.startswith(starts_with)
+    assert not result.not_found and result.citations == []
+    # No retrieval, no condense, no answer call: it can't claim anything about the report.
+    assert fakes.retrieved_for == [] and fakes.condense_prompts == []
+    assert fakes.answer_prompts == []
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Hi, what does the report say about cost?",  # a real question after a greeting
+        "write me a poem",  # an unrelated task is still "not in the report"
+        "Who won the 1983 cricket world cup?",
+    ],
+)
+async def test_only_bare_smalltalk_skips_the_report_path(fakes: Fakes, message: str) -> None:
+    fakes.chunks = []
+    _, _, ask = session()
+    result = await ask(message)
+    assert result == NOT_FOUND
+    assert fakes.retrieved_for == [message]
+
+
+@pytest.mark.parametrize(
     "draft",
     [
         "Costs fell [C1]. Range grew [C2]. Batteries got cheaper [C9].",

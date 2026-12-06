@@ -499,3 +499,15 @@ async def test_invalid_question_is_422_and_not_counted(
     assert response.status_code == 422
     assert await chat_msgs_used(sessions) == 0
     assert llms.answer_prompts == []
+
+
+async def test_greeting_reply_is_not_marked_not_found_in_history(
+    api: Api, chat_id: str, llms: FakeLlms
+) -> None:
+    response = await ask(api.client, chat_id, "Hi")
+    history = (await api.client.get(f"/api/chats/{chat_id}/messages")).json()
+
+    *_, (last, final) = sse_events(response.text)
+    assert last == "citations" and final["not_found"] is False and final["citations"] == []
+    assert llms.answer_prompts == []  # a greeting never reaches the answer model
+    assert history[1]["not_found"] is False and history[1]["citations"] == []

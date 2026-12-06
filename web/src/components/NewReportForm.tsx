@@ -1,6 +1,7 @@
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
+import IconButton from "@mui/material/IconButton";
+import InputAdornment from "@mui/material/InputAdornment";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
@@ -14,11 +15,14 @@ import {
   useCreateReportMutation,
   useGetQuotaQuery,
 } from "../api/reports";
+import { SendIcon } from "./icons";
 
 function topicError(topic: string): string | null {
   const length = topic.trim().length;
-  if (length < TOPIC_MIN_CHARS) return `Use at least ${TOPIC_MIN_CHARS} characters.`;
-  if (length > TOPIC_MAX_CHARS) return `Use at most ${TOPIC_MAX_CHARS} characters.`;
+  if (length < TOPIC_MIN_CHARS)
+    return `Use at least ${TOPIC_MIN_CHARS} characters.`;
+  if (length > TOPIC_MAX_CHARS)
+    return `Use at most ${TOPIC_MAX_CHARS} characters.`;
   return null;
 }
 
@@ -35,9 +39,12 @@ export function NewReportForm() {
 
   const validation = topicError(topic);
   const showValidation = touched && validation !== null;
-  const remaining = quota ? Math.max(0, quota.reports_per_day - quota.reports_used) : null;
+  const remaining = quota
+    ? Math.max(0, quota.reports_per_day - quota.reports_used)
+    : null;
   // Either the server refused with a 429, or the quota already shows nothing left.
-  const resetAt = quotaResetAt(error) ?? (quota && remaining === 0 ? quota.reset_at : null);
+  const resetAt =
+    quotaResetAt(error) ?? (quota && remaining === 0 ? quota.reset_at : null);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -52,10 +59,15 @@ export function NewReportForm() {
   }
 
   return (
-    <Box component="form" noValidate onSubmit={onSubmit} aria-label="New report">
-      <Stack spacing={2}>
+    <Box
+      component="form"
+      noValidate
+      onSubmit={onSubmit}
+      aria-label="New report"
+    >
+      <Stack spacing={1.5}>
         <TextField
-          label="Research topic"
+          placeholder="Enter a topic, e.g. battery swapping in India"
           value={topic}
           onChange={(e) => {
             setTopic(e.target.value);
@@ -64,25 +76,46 @@ export function NewReportForm() {
           onBlur={() => setTouched(topic.length > 0)}
           error={showValidation}
           helperText={
-            showValidation ? validation : `${topic.trim().length}/${TOPIC_MAX_CHARS} characters`
+            showValidation
+              ? validation
+              : `${topic.trim().length}/${TOPIC_MAX_CHARS} characters`
           }
-          inputProps={{ maxLength: TOPIC_MAX_CHARS + 50 }}
+          inputProps={{
+            maxLength: TOPIC_MAX_CHARS + 50,
+            "aria-label": "Research topic",
+          }}
+          InputProps={{
+            endAdornment: (
+              <InputAdornment position="end">
+                <IconButton
+                  type="submit"
+                  aria-label="Start research"
+                  title={isLoading ? "Starting…" : "Start research"}
+                  disabled={isLoading || remaining === 0}
+                  sx={{
+                    bgcolor: "primary.main",
+                    color: "primary.contrastText",
+                    "&:hover": { bgcolor: "primary.main", opacity: 0.85 },
+                    "&.Mui-disabled": { bgcolor: "action.disabledBackground" },
+                  }}
+                >
+                  <SendIcon fontSize="small" />
+                </IconButton>
+              </InputAdornment>
+            ),
+            sx: { borderRadius: 8, py: 0.75, pl: 2.5, pr: 1, fontSize: 17 },
+          }}
           fullWidth
         />
-        <Stack direction="row" spacing={2} sx={{ alignItems: "center" }}>
-          <Button
-            type="submit"
-            variant="contained"
-            disabled={isLoading || remaining === 0}
+        {quota && (
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            sx={{ textAlign: "center" }}
           >
-            {isLoading ? "Starting…" : "Start research"}
-          </Button>
-          {quota && (
-            <Typography variant="body2" color="text.secondary">
-              {remaining} of {quota.reports_per_day} reports left today
-            </Typography>
-          )}
-        </Stack>
+            {remaining} of {quota.reports_per_day} reports left today
+          </Typography>
+        )}
         {resetAt ? (
           <Alert severity="warning">
             You've used today's report limit. You can start a new report after{" "}
