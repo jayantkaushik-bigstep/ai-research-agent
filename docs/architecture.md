@@ -56,6 +56,43 @@ graph TD;
 	classDef last fill:#bfb6fc
 ```
 
+### Analysis graph
+
+A separate graph (ADR 0002), run on demand on a finished report. `section_sentiment`
+and `source_sentiment` run once per section / source batch in parallel (`Send`);
+`overall_sentiment` waits for every branch (`defer=True`) before the strong-tier
+overall sentiment and recommendations run.
+
+```mermaid
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	load_report(load_report)
+	section_sentiment(section_sentiment)
+	source_sentiment(source_sentiment)
+	overall_sentiment(overall_sentiment<hr/><small><em>defer = True</em></small>)
+	recommendations(recommendations)
+	validate_refs(validate_refs)
+	persist(persist)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> load_report;
+	load_report -.-> section_sentiment;
+	load_report -.-> source_sentiment;
+	overall_sentiment --> recommendations;
+	recommendations --> validate_refs;
+	section_sentiment --> overall_sentiment;
+	source_sentiment --> overall_sentiment;
+	validate_refs --> persist;
+	persist --> __end__;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc
+```
+
 ### Chat graph
 
 One run answers one question on the chat session's checkpointer thread. With no
@@ -92,3 +129,65 @@ graph TD;
 	classDef last fill:#bfb6fc
 ```
 <!-- graphs:end -->
+
+## State design
+
+### Research graph — `ResearchState` (`backend/app/agents/research/state.py`)
+
+- `user_id`, `report_id`, `topic`, `outline`, `feedback_request`, `feedback`, `clarification`:
+  scalars, overwritten each run.
+- `sections` and `sources` are `dict[str, T]` with the `merge_by_key` reducer: each parallel
+  section worker (`Send`) writes only its own key, so two workers can never race on the same
+  entry, and re-running one section on feedback replaces only that section's key — every other
+  section stays byte-identical (Contract 2). A `None` value in an update deletes its key, which
+  is how a section removed in the outline editor leaves the state.
+- `CHECKPOINT_TYPES`, next to the state in the same module, lists every Pydantic model that can
+  sit in state. The checkpoint serializer only reconstructs listed types, so a state model added
+  without being added there comes back as a plain `dict` after a resume — a new model and its
+  `CHECKPOINT_TYPES` entry land in the same change.
+- The section worker runs its own smaller state (`SectionState` / `SectionOutput`): only what one
+  section's `gen_queries → search → read → write → verify` pipeline needs, plus the same
+  `sections` / `sources` keys it merges back into the parent graph's state.
+
+### Analysis graph — `AnalysisState` (`backend/app/agents/analysis/graph.py`)
+
+- `section_sentiments`, `source_sentiments` and `missing` are plain `list[T]` with `operator.add`
+  reducers: `section_sentiment` and `source_sentiment` run in parallel `Send` branches that each
+  append their own items, never share a key, so list concatenation is enough — no `merge_by_key`
+  needed here.
+- `overall_sentiment` is declared `defer=True`, so it runs once after every `Send` branch has
+  finished, rather than once per incoming edge.
+- The graph runs start to finish inside one job, with no human-in-the-loop pause, so unlike the
+  research graph it has no long-lived checkpoint and no `CHECKPOINT_TYPES` list to keep current.
+
+### Chat graph — `ChatState` (`backend/app/agents/chat/graph.py`)
+
+- `messages` uses LangGraph's built-in `add_messages` reducer: append-only history on the chat
+  session's checkpointer thread.
+- `standalone`, `passages`, `draft` and `answer` are scratch space for the one question being
+  answered this run, overwritten each turn.
+
+## Design reasoning
+
+Each cross-cutting decision is written up once, at its source, rather than repeated here:
+
+- **Postgres + pgvector as the single datastore** for app data, checkpoints and embeddings —
+  [ADR 0001](adr/0001-postgres-pgvector-single-datastore.md).
+- **Analysis is a separate graph**, not a node in the research graph — different input (a
+  finished report), different timing (run on demand, re-run after edits), independent tracing and
+  failure isolation — [ADR 0002](adr/0002-separate-analysis-graph.md).
+- **arq worker with interrupt-and-exit HITL**: at `human_outline` / `human_feedback`, LangGraph
+  checkpoints to Postgres and the job exits, so no worker ever blocks on a human and a crashed job
+  resumes from its last checkpoint — [ADR 0003](adr/0003-arq-worker-interrupt-and-exit-hitl.md).
+- **No VM / Caddy deployment**: withdrawn after server deployment was descoped
+  (RP-30/31/33/34/35 canceled) — [ADR 0004](adr/0004-single-vm-docker-compose.md). The app runs
+  locally only, as one built-in user, listening on localhost
+  (`.claude/rules/security.md`).
+- **No citation, no claim**: citations attach to a passage at read time (`source_key`), only a
+  `fetched_ok` source gets an `S` label, the writer may cite only evidence ids it was given, and
+  `verify` drops any sentence whose claim isn't supported (CLAUDE.md Contract 1).
+- **Section-scoped edits, stable labels**: `route_feedback` dispatches only the target sections;
+  `merge_by_key` guarantees every other section's draft, and so its `S` label, is untouched
+  (CLAUDE.md Contract 2).
+- **User isolation despite no login**: every repository query still filters by `user_id`, so
+  accounts can be reintroduced later without re-auditing data access (CLAUDE.md Contract 3).
